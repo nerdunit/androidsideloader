@@ -50,8 +50,22 @@ namespace AndroidSideloader.Utilities
             RegexOptions.Compiled);
 
         /// <summary>
+        /// The public-mirror API key this downloader's rclone proxy was started with (null for private mirrors).
+        /// </summary>
+        public string ApiKey { get; }
+
+        /// <summary>
+        /// True once the upstream mirror has answered 403. rclone logs the upstream error to stderr;
+        /// the loopback proxy itself answers our HttpClient with a 404/500, not the original 403.
+        /// </summary>
+        public bool UpstreamAuthFailed => _upstreamAuthFailed;
+        private volatile bool _upstreamAuthFailed;
+
+        /// <summary>
         /// Creates a ChunkedDownloader for public mirrors.
         /// Starts an rclone serve http proxy targeting the <c>:http:</c> backend.
+        /// Obtains the API key via <see cref="MirrorKeyProvider"/>, which may do network I/O —
+        /// construct it off the UI thread.
         /// </summary>
         public ChunkedDownloader(string baseUrl, string destinationDir)
         {
@@ -62,7 +76,8 @@ namespace AndroidSideloader.Utilities
             string baseOrigin = uri.GetLeftPart(UriPartial.Authority);
             string remotePath = uri.AbsolutePath.TrimStart('/');
 
-            string extraArgs = MainForm.PublicMirrorExtraArgs ?? "";
+            ApiKey = MirrorKeyProvider.GetApiKey();
+            string extraArgs = MirrorKeyProvider.BuildRcloneArgs(ApiKey);
             string rcloneArgs = $"serve http \":http:/{remotePath}\" --http-url {baseOrigin} --addr 127.0.0.1:0 --read-only {extraArgs}";
 
             _baseUrl = StartRcloneProxy(rcloneArgs, null);
@@ -146,6 +161,11 @@ namespace AndroidSideloader.Utilities
             _rcloneProxyProcess.ErrorDataReceived += (s, e) =>
             {
                 if (e.Data == null) return;
+
+                if (MirrorKeyProvider.Is403(e.Data))
+                {
+                    _upstreamAuthFailed = true;
+                }
 
                 var match = ProxyPortRegex.Match(e.Data);
                 if (match.Success)
@@ -289,6 +309,9 @@ namespace AndroidSideloader.Utilities
                 var files = await ListRemoteFilesAsync(ct).ConfigureAwait(false);
                 if (files.Count == 0)
                 {
+                    if (await AuthFailedAfterStderrFlushAsync().ConfigureAwait(false))
+                        return MirrorAuthFailedOutput();
+
                     Logger.Log("No files found in remote listing", LogLevel.WARNING);
                     return new ProcessOutput("", "directory not found");
                 }
@@ -386,6 +409,9 @@ namespace AndroidSideloader.Utilities
                 var errors = results.Where(r => r != null).ToList();
                 if (errors.Count > 0)
                 {
+                    if (await AuthFailedAfterStderrFlushAsync().ConfigureAwait(false))
+                        return MirrorAuthFailedOutput();
+
                     string combinedError = string.Join("\n", errors);
                     return new ProcessOutput("", combinedError);
                 }
@@ -412,7 +438,15 @@ namespace AndroidSideloader.Utilities
             {
                 Logger.Log($"HttpRequestException during download: {ex}", LogLevel.ERROR);
                 string msg = ex.Message.ToLower();
-                if (msg.Contains("403") || msg.Contains("429") || msg.Contains("quota"))
+                if (MirrorKeyProvider.Is403(ex.Message) || msg.Contains("403"))
+                {
+                    _upstreamAuthFailed = true;
+                }
+                if (await AuthFailedAfterStderrFlushAsync().ConfigureAwait(false))
+                {
+                    return MirrorAuthFailedOutput();
+                }
+                if (msg.Contains("429") || msg.Contains("quota"))
                 {
                     return new ProcessOutput("", "quota exceeded");
                 }
@@ -421,8 +455,27 @@ namespace AndroidSideloader.Utilities
             catch (Exception ex)
             {
                 Logger.Log($"Unexpected error during download: {ex}", LogLevel.ERROR);
+                if (await AuthFailedAfterStderrFlushAsync().ConfigureAwait(false))
+                {
+                    return MirrorAuthFailedOutput();
+                }
                 return new ProcessOutput("", $"Download error: {ex.Message}");
             }
+        }
+
+        // Only used on failure paths: rclone's stderr line about the upstream 403 can arrive
+        // slightly after the loopback proxy has answered, so give it a moment before deciding.
+        private async Task<bool> AuthFailedAfterStderrFlushAsync()
+        {
+            if (!_upstreamAuthFailed)
+                await Task.Delay(500).ConfigureAwait(false);
+            return _upstreamAuthFailed;
+        }
+
+        // Worded so MainForm's existing quota handling (mirror switch) takes over if a key refresh doesn't help.
+        private static ProcessOutput MirrorAuthFailedOutput()
+        {
+            return new ProcessOutput("", "quota exceeded (mirror returned 403)");
         }
 
         private async Task<string> DownloadFileParallelAsync(

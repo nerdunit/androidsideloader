@@ -45,7 +45,13 @@ namespace AndroidSideloader.Utilities
         // Enable fallback DNS if the hostname fails on system DNS but works with fallback DNS
         public static void TestPublicConfigDns()
         {
-            string hostname = GetPublicConfigHostname();
+            TestHostnameDns(GetPublicConfigHostname());
+        }
+
+        // Tests a hostname the app is about to use (public mirror, key service).
+        // Enables fallback DNS + the local proxy if system DNS fails for it but fallback DNS works.
+        public static void TestHostnameDns(string hostname)
+        {
             if (string.IsNullOrEmpty(hostname))
                 return;
 
@@ -58,12 +64,12 @@ namespace AndroidSideloader.Utilities
                     if (ip != null)
                     {
                         _dnsCache[hostname] = ip;
-                        Logger.Log($"Pre-resolved public config hostname {hostname} -> {ip}");
+                        Logger.Log($"Pre-resolved hostname {hostname} -> {ip}");
                     }
                     return;
                 }
 
-                // Test if system DNS can resolve the public config hostname
+                // Test if system DNS can resolve the hostname
                 bool systemDnsWorks = TestHostnameWithSystemDns(hostname);
 
                 if (!systemDnsWorks)
@@ -95,7 +101,7 @@ namespace AndroidSideloader.Utilities
                 }
                 else
                 {
-                    Logger.Log($"System DNS works for public config hostname: {hostname}");
+                    Logger.Log($"System DNS works for hostname: {hostname}");
                 }
             }
         }

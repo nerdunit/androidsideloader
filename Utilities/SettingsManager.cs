@@ -141,6 +141,10 @@ namespace AndroidSideloader.Utilities
         public int GalleryTileSize { get; set; } = 100;
         public string ConfigUrl { get; set; } = string.Empty;
 
+        // Public mirror key service (see MirrorKeyProvider)
+        public string MirrorInstallId { get; set; } = string.Empty;  // random, generated once per install
+        public string MirrorKeyCache { get; set; } = string.Empty;   // DPAPI-encrypted, CurrentUser scope
+
         // Window state persistence
         public int WindowX { get; set; } = -1;
         public int WindowY { get; set; } = -1;
@@ -285,6 +289,8 @@ namespace AndroidSideloader.Utilities
             UseGalleryView = true;
             GalleryTileSize = 100;
             ConfigUrl = string.Empty;
+            MirrorInstallId = string.Empty;
+            MirrorKeyCache = string.Empty;
             WindowX = -1;
             WindowY = -1;
             WindowWidth = -1;

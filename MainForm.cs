@@ -109,7 +109,6 @@ namespace AndroidSideloader
         public static bool UsingPublicConfig = false;
         public static bool enviromentCreated = false;
         public static PublicConfig PublicConfigFile;
-        public static string PublicMirrorExtraArgs = GetPublicMirrorArgs();
         public static string storedIpPath;
         public static string aaptPath;
         private System.Windows.Forms.Timer _debounceTimer;
@@ -383,32 +382,6 @@ namespace AndroidSideloader
         private string oldTitle = String.Empty;
         public static bool updatesNotified = false;
         public static string backupFolder;
-
-        private static string GetPublicMirrorArgs()
-        {
-            string apiKey = null;
-            try
-            {
-                var assembly = Assembly.GetExecutingAssembly();
-                foreach (var metadata in assembly.GetCustomAttributes<AssemblyMetadataAttribute>())
-                {
-                    if (metadata.Key == "API_KEY" && !string.IsNullOrWhiteSpace(metadata.Value))
-                    {
-                        apiKey = metadata.Value;
-                        break;
-                    }
-                }
-            }
-            catch { }
-
-            if (string.IsNullOrWhiteSpace(apiKey))
-            {
-                Logger.Log("WARNING: API_KEY not embedded at build time. Public mirror will not work.", LogLevel.WARNING);
-                apiKey = "<YOUR-KEY>";
-            }
-
-            return $" --tpslimit 1.0 --tpslimit-burst 3 --header \"X-API-Key: {apiKey}\"";
-        }
 
         private static void KillAdbProcesses()
         {
@@ -4651,47 +4624,72 @@ namespace AndroidSideloader
                     _downloadCts = new CancellationTokenSource();
                     var cts = _downloadCts;
 
-                    ChunkedDownloader downloader;
-                    if (UsingPublicConfig)
+                    // Public mirror: if the mirror rejects the API key (403), get a new key and retry once.
+                    // Already-downloaded bytes are kept, so the retry resumes where it stopped.
+                    for (int keyAttempt = 0; ; keyAttempt++)
                     {
-                        string chunkedUrl = PublicConfigFile.BaseUri.TrimEnd('/') + "/" + gameNameHash;
-                        downloader = new ChunkedDownloader(chunkedUrl, downloadDirectory);
-                    }
-                    else
-                    {
-                        string remotePath = $"{currentRemote}:{SideloaderRCLONE.RcloneGamesFolder}/{gameName}";
-                        string configPath = Path.Combine(Environment.CurrentDirectory, "rclone", RCLONE.downloadConfigPath);
-                        string password = !string.IsNullOrEmpty(RCLONE.rclonepw) ? RCLONE.rclonepw : null;
-                        downloader = new ChunkedDownloader(remotePath, downloadDirectory, configPath, password);
-                    }
-
-                    using (downloader)
-                    {
-                        gameDownloadOutput = await Task.Run(() => downloader.DownloadAllAsync(
-                            progress =>
+                        ChunkedDownloader downloader;
+                        if (UsingPublicConfig)
+                        {
+                            string hashForUrl = gameNameHash;
+                            string destinationDir = downloadDirectory;
+                            // Off the UI thread: fetching the API key may hit the network.
+                            downloader = await Task.Run(() =>
                             {
-                                this.Invoke(() =>
+                                MirrorKeyProvider.GetApiKey();
+                                string chunkedUrl = MirrorKeyProvider.GetBaseUri(PublicConfigFile.BaseUri).TrimEnd('/') + "/" + hashForUrl;
+                                return new ChunkedDownloader(chunkedUrl, destinationDir);
+                            }).ConfigureAwait(true);
+                        }
+                        else
+                        {
+                            string remotePath = $"{currentRemote}:{SideloaderRCLONE.RcloneGamesFolder}/{gameName}";
+                            string configPath = Path.Combine(Environment.CurrentDirectory, "rclone", RCLONE.downloadConfigPath);
+                            string password = !string.IsNullOrEmpty(RCLONE.rclonepw) ? RCLONE.rclonepw : null;
+                            downloader = new ChunkedDownloader(remotePath, downloadDirectory, configPath, password);
+                        }
+
+                        bool mirrorRejectedKey;
+                        string rejectedKey;
+                        using (downloader)
+                        {
+                            gameDownloadOutput = await Task.Run(() => downloader.DownloadAllAsync(
+                                progress =>
                                 {
-                                    progressBar.IsIndeterminate = false;
-                                    float percent = Math.Max(0, Math.Min(99, progress.OverallPercent));
-                                    progressBar.Value = percent;
+                                    this.Invoke(() =>
+                                    {
+                                        progressBar.IsIndeterminate = false;
+                                        float percent = Math.Max(0, Math.Min(99, progress.OverallPercent));
+                                        progressBar.Value = percent;
 
-                                    double speedMBps = progress.SpeedBytesPerSecond / (1024.0 * 1024.0);
+                                        double speedMBps = progress.SpeedBytesPerSecond / (1024.0 * 1024.0);
 
-                                    UpdateProgressStatus(
-                                        "Downloading",
-                                        progress.CurrentFileIndex,
-                                        progress.TotalFiles,
-                                        (int)Math.Round(percent),
-                                        progress.Eta,
-                                        speedMBps);
+                                        UpdateProgressStatus(
+                                            "Downloading",
+                                            progress.CurrentFileIndex,
+                                            progress.TotalFiles,
+                                            (int)Math.Round(percent),
+                                            progress.Eta,
+                                            speedMBps);
 
-                                    _pausedProgressPercent = percent;
-                                    _pausedTransfersComplete = progress.CurrentFileIndex;
-                                    _pausedFileCount = progress.TotalFiles;
-                                });
-                            },
-                            cts.Token)).ConfigureAwait(true);
+                                        _pausedProgressPercent = percent;
+                                        _pausedTransfersComplete = progress.CurrentFileIndex;
+                                        _pausedFileCount = progress.TotalFiles;
+                                    });
+                                },
+                                cts.Token)).ConfigureAwait(true);
+
+                            mirrorRejectedKey = UsingPublicConfig && downloader.UpstreamAuthFailed;
+                            rejectedKey = downloader.ApiKey;
+                        }
+
+                        if (keyAttempt == 0 && mirrorRejectedKey && !cts.IsCancellationRequested &&
+                            await Task.Run(() => MirrorKeyProvider.RefreshAfter403(rejectedKey)).ConfigureAwait(true))
+                        {
+                            _ = Logger.Log($"Public mirror rejected the API key; retrying {gameName} with a new key");
+                            continue;
+                        }
+                        break;
                     }
 
                     _downloadCts = null;

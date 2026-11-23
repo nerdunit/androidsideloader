@@ -270,7 +270,7 @@ namespace AndroidSideloader
             return prcoutput;
         }
 
-        public static ProcessOutput runRcloneCommand_PublicConfig(string command)
+        public static ProcessOutput runRcloneCommand_PublicConfig(string command, bool isRetry = false)
         {
             if (MainForm.isOffline)
             {
@@ -278,6 +278,7 @@ namespace AndroidSideloader
             }
 
             ProcessOutput prcoutput = new ProcessOutput();
+            string originalCommand = command;
             // Rclone output is unicode, else it will show garbage instead of unicode characters
             rclone.StartInfo.StandardOutputEncoding = Encoding.UTF8;
 
@@ -296,8 +297,10 @@ namespace AndroidSideloader
 
             _ = Logger.Log($"Running Rclone command: {logcmd}");
 
-            //set http source & args
-            command += $" --http-url {MainForm.PublicConfigFile.BaseUri} {MainForm.PublicMirrorExtraArgs}";
+            //set http source & args (key is short-lived; see MirrorKeyProvider)
+            string apiKey = MirrorKeyProvider.GetApiKey();
+            string baseUri = MirrorKeyProvider.GetBaseUri(MainForm.PublicConfigFile.BaseUri);
+            command += $" --http-url {baseUri} {MirrorKeyProvider.BuildRcloneArgs(apiKey)}";
             rclone.StartInfo.FileName = Path.Combine(Environment.CurrentDirectory, "rclone", "rclone.exe");
             rclone.StartInfo.Arguments = command;
             rclone.StartInfo.RedirectStandardInput = true;
@@ -339,6 +342,12 @@ namespace AndroidSideloader
             {
                 _ = Logger.Log(error, LogLevel.ERROR);
                 return new ProcessOutput("Failed to fetch from public mirror.", "Failed to fetch from public mirror.\nYou may have a running RCLONE Task!\nCheck your Task Manager, Sort by Network Usage, and kill the process Rsync for Cloud Storage/Rclone");
+            }
+            else if (!isRetry && MirrorKeyProvider.Is403(error) && MirrorKeyProvider.RefreshAfter403(apiKey))
+            {
+                // Mirror rejected the key: retry once with the freshly issued one.
+                _ = Logger.Log("Retrying public mirror request with a new API key");
+                return runRcloneCommand_PublicConfig(originalCommand, isRetry: true);
             }
             else if (error.Contains("400 Bad Request")
                 || error.Contains("cannot fetch token")
