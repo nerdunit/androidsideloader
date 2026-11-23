@@ -7,3 +7,8 @@ AndroidSideloader.csproj.user
 .vs/
 bin/
 packages/
+
+build.cmd
+.env.example
+
+CLAUDE.md
