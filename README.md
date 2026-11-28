@@ -28,7 +28,11 @@ Grab the latest release from the [Releases](https://github.com/nerdunit/androids
 
 ## Important Notes
 
-> **Antivirus False Positives** — Some antivirus software may flag Rookie due to its use of ADB, archive extraction, and runtime downloads. Both the Sideloader and the Sideloader Launcher are fully open source — you can inspect and build the code yourself.
+> **Antivirus False Positives** — Some antivirus engines flag Rookie because it drives ADB, extracts archives, and downloads dependencies at runtime, and because release binaries are not code-signed. Both the Sideloader and the Sideloader Launcher are fully open source — you can inspect and build the code yourself.
+
+> **Rookie never changes your antivirus configuration.** If you decide to exclude it from scanning, that is a manual, informed choice you make yourself. The project does not ship, download, or run a helper that edits Windows Defender settings, and adding such an exclusion is never required to build from source.
+
+> **Deterministic builds** — Release builds are compiled with `<Deterministic>true</Deterministic>`, so the PE header timestamp is derived from the content hash instead of the build date and will look like it is in the future. That is expected, not evidence of tampering. Compare the SHA-256 of a download against the release notes instead.
 
 > **Folder Placement** — Rookie must be extracted to an unprotected folder on your drive. We recommend `C:\RSL\Rookie`. **Do not** use protected or cloud-synced paths such as `C:\Users\Desktop`, `C:\Program Files`, OneDrive, or Google Drive. Rookie manages its own working directory and may clean up files within it — do not place it in a folder that contains other important files.
 
