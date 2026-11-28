@@ -49,14 +49,6 @@ namespace AndroidSideloader
                     DownloadFileWithDnsFallback(client, $"https://github.com/{MainForm.repo}/raw/{MainForm.repo_branch}/CleanupInstall.cmd", "CleanupInstall.cmd");
                     _ = Logger.Log($"'CleanupInstall.cmd' download successful");
                 }
-
-                if (!File.Exists("AddDefenderExceptions.ps1"))
-                {
-                    currentAccessedWebsite = "github";
-                    _ = Logger.Log($"Missing 'AddDefenderExceptions.ps1'. Attempting to download from {currentAccessedWebsite}");
-                    DownloadFileWithDnsFallback(client, $"https://github.com/{MainForm.repo}/raw/{MainForm.repo_branch}/AddDefenderExceptions.ps1", "AddDefenderExceptions.ps1");
-                    _ = Logger.Log($"'AddDefenderExceptions.ps1' download successful");
-                }
             }
             catch (Exception ex)
             {
