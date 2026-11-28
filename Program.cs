@@ -161,7 +161,9 @@ namespace AndroidSideloader
                 string appData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
                 string companyName = "Rookie.AndroidSideloader";
                 string exeName = "AndroidSideloader.exe_Url_dkp0unsd4fjaabhwwafgfxvvbrerf10b";
-                string version = "2.0.0.0";
+                // Must match the assembly version segment that Windows uses for the roaming settings
+                // path, so derive it instead of duplicating the literal.
+                string version = typeof(Program).Assembly.GetName().Version.ToString();
                 return Path.Combine(appData, companyName, exeName, version, "user.config");
             }
             catch
