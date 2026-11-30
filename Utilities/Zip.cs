@@ -44,15 +44,19 @@ namespace AndroidSideloader.Utilities
                 string architecture = Environment.Is64BitOperatingSystem ? "64" : "";
                 try
                 {
-                    // Use DNS fallback download method from GetDependencies
-                    GetDependencies.DownloadFileWithDnsFallback($"https://github.com/{MainForm.repo}/raw/{MainForm.repo_branch}/7z{architecture}.exe", "7z.exe");
-                    GetDependencies.DownloadFileWithDnsFallback($"https://github.com/{MainForm.repo}/raw/{MainForm.repo_branch}/7z{architecture}.dll", "7z.dll");
+                    // Use DNS fallback download method from GetDependencies, verified against pinned SHA-256
+                    GetDependencies.DownloadVerified($"https://github.com/{MainForm.repo}/raw/{MainForm.repo_branch}/7z{architecture}.exe", Path.Combine(Environment.CurrentDirectory, "7z.exe"), $"7z{architecture}.exe");
+                    GetDependencies.DownloadVerified($"https://github.com/{MainForm.repo}/raw/{MainForm.repo_branch}/7z{architecture}.dll", Path.Combine(Environment.CurrentDirectory, "7z.dll"), $"7z{architecture}.dll");
                 }
                 catch (Exception ex)
                 {
-                    _ = FlexibleMessageBox.Show(Program.form, $"You are unable to access the GitHub page with the Exception: {ex.Message}\nSome files may be missing (7z)");
+                    string reason = ex is IntegrityException
+                        ? $"The downloaded 7-Zip did not match its expected checksum and was deleted.\n{ex.Message}"
+                        : $"You are unable to access the GitHub page with the Exception: {ex.Message}\nSome files may be missing (7z)";
+                    _ = FlexibleMessageBox.Show(Program.form, reason);
                     _ = FlexibleMessageBox.Show(Program.form, "7z was unable to be downloaded\nRookie will now close");
                     Application.Exit();
+                    throw new ExtractionException("7-Zip is unavailable");
                 }
                 _ = Logger.Log("Complete download 7-zip");
             }
