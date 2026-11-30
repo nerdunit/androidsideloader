@@ -1,8 +1,14 @@
-﻿using System;
+﻿using AndroidSideloader.Utilities;
+using JR.Utils.GUI.Forms;
+using Newtonsoft.Json.Linq;
+using System;
 using System.Diagnostics;
+using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
+using System.Windows.Forms;
 
 namespace AndroidSideloader
 {
@@ -14,6 +20,15 @@ namespace AndroidSideloader
         public static readonly string LocalVersion = "3.4";
         public static string currentVersion = string.Empty;
         public static string changelog = string.Empty;
+
+        // The remote "version" file must be a plain dotted version such as "3.5" or "3.5.1"
+        private static readonly Regex VersionRegex = new Regex(@"^\d+(\.\d+){1,3}$");
+        private static readonly Regex DigestRegex = new Regex(@"^sha256:([0-9a-fA-F]{64})$");
+
+        private static bool IsValidVersion(string version)
+        {
+            return !string.IsNullOrEmpty(version) && VersionRegex.IsMatch(version);
+        }
 
         // Check if there is a new version of the sideloader
         private static async Task<bool> IsUpdateAvailableAsync()
@@ -30,6 +45,13 @@ namespace AndroidSideloader
                 {
                     return false;
                 }
+            }
+
+            if (!IsValidVersion(currentVersion))
+            {
+                _ = Logger.Log($"Ignoring update check: remote version string is not a valid version", LogLevel.WARNING);
+                currentVersion = string.Empty;
+                return false;
             }
 
             // Compare versions - only return true if server version is greater than local version
@@ -76,32 +98,97 @@ namespace AndroidSideloader
             }
         }
 
+        // Looks up the SHA-256 GitHub publishes for a release asset (assets[].digest, "sha256:<hex>")
+        private static string GetReleaseAssetSha256(string tag, string assetName)
+        {
+            using (WebClient client = new WebClient())
+            {
+                client.Headers[HttpRequestHeader.UserAgent] = "Rookie-Updater";
+                client.Headers[HttpRequestHeader.Accept] = "application/vnd.github+json";
+
+                string json = client.DownloadString($"https://api.github.com/repos/{MainForm.repo}/releases/tags/{tag}");
+                JArray assets = JObject.Parse(json)["assets"] as JArray;
+                if (assets != null)
+                {
+                    foreach (JToken asset in assets)
+                    {
+                        if (string.Equals((string)asset["name"], assetName, StringComparison.Ordinal))
+                        {
+                            Match m = DigestRegex.Match((string)asset["digest"] ?? "");
+                            if (m.Success)
+                            {
+                                return m.Groups[1].Value.ToLowerInvariant();
+                            }
+                            throw new IntegrityException($"Release {tag} has no SHA-256 digest for {assetName}");
+                        }
+                    }
+                }
+                throw new IntegrityException($"Release {tag} has no asset named {assetName}");
+            }
+        }
+
         // If the user wants to update
         public static void doUpdate()
         {
+            if (!IsValidVersion(currentVersion))
+            {
+                _ = Logger.Log("Update aborted: invalid version string", LogLevel.ERROR);
+                return;
+            }
+
+            string tag = $"v{currentVersion}";
+            string assetName = $"{AppName}.exe";
+            string newExePath = Path.Combine(Application.StartupPath, $"{AppName} v{currentVersion}.exe");
+            string tempPath = newExePath + ".tmp";
+
             try
             {
-                ADB.RunAdbCommandToString("kill-server");
+                ServicePointManager.Expect100Continue = true;
+                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+
+                string expectedSha256 = GetReleaseAssetSha256(tag, assetName);
 
                 using (WebClient fileClient = new WebClient())
                 {
-                    ServicePointManager.Expect100Continue = true;
-                    ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
-
-                    Logger.Log($"Downloading update from https://github.com/{MainForm.repo}/releases/download/v{currentVersion}/{AppName}.exe to {AppName} v{currentVersion}.exe");
-                    fileClient.DownloadFile($"https://github.com/{MainForm.repo}/releases/download/v{currentVersion}/{AppName}.exe", $"{AppName} v{currentVersion}.exe");
-
-                    Logger.Log($"Starting {AppName} v{currentVersion}.exe");
-                    Process.Start($"{AppName} v{currentVersion}.exe");
+                    string url = $"https://github.com/{MainForm.repo}/releases/download/{tag}/{assetName}";
+                    Logger.Log($"Downloading update from {url} to {newExePath}");
+                    if (File.Exists(tempPath)) File.Delete(tempPath);
+                    fileClient.DownloadFile(url, tempPath);
                 }
 
-                // Delete current version
+                if (!Integrity.VerifySha256(tempPath, expectedSha256))
+                {
+                    throw new IntegrityException($"SHA-256 of downloaded {assetName} does not match release {tag}");
+                }
+                Logger.Log($"Integrity check passed for update {tag}");
+
+                if (File.Exists(newExePath)) File.Delete(newExePath);
+                File.Move(tempPath, newExePath);
+
+                ADB.RunAdbCommandToString("kill-server");
+
+                Logger.Log($"Starting {newExePath}");
+                Process started = Process.Start(new ProcessStartInfo
+                {
+                    FileName = newExePath,
+                    WorkingDirectory = Application.StartupPath,
+                    UseShellExecute = true
+                });
+                if (started == null)
+                {
+                    throw new InvalidOperationException("The updated executable did not start");
+                }
+
+                // Only delete the current version once the new one is running
                 Utilities.GeneralUtilities.Melt();
             }
             catch (Exception ex)
             {
-                // Handle specific exceptions that might occur during the update process
-                Logger.Log($"Update failed: {ex.Message}");
+                Logger.Log($"Update failed: {ex.Message}", LogLevel.ERROR);
+                try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+                _ = FlexibleMessageBox.Show(Program.form,
+                    $"The update could not be completed:\n{ex.Message}\n\nYou can download the new version manually from https://github.com/{MainForm.repo}/releases",
+                    "Update failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
     }
