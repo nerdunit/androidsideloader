@@ -54,6 +54,12 @@ namespace AndroidSideloader.Utilities
             if (!Directory.Exists(directoryPath))
                 return true;
 
+            if (IsProtectedDirectory(directoryPath))
+            {
+                Logger.Log($"Refusing to delete protected directory: {directoryPath}", LogLevel.ERROR);
+                return false;
+            }
+
             Exception lastError = null;
 
             // Retry deletion several times in case of lock ups
@@ -107,6 +113,50 @@ namespace AndroidSideloader.Utilities
             }
 
             Logger.Log($"Failed to delete directory: {directoryPath}. Error: {lastError}", LogLevel.WARNING);
+            return false;
+        }
+
+        /// <summary>
+        /// True for directories that must never be deleted recursively: drive roots, the
+        /// Rookie install/working folder, the download folder itself, and the user's
+        /// profile, Desktop, Documents and Downloads folders.
+        /// Last line of defence; callers should still validate paths with SafePaths.
+        /// </summary>
+        public static bool IsProtectedDirectory(string directoryPath)
+        {
+            string full;
+            try
+            {
+                full = SafePaths.NormalizeDir(directoryPath);
+            }
+            catch
+            {
+                // Unparseable path: treat as protected rather than risk deleting it
+                return true;
+            }
+
+            if (string.Equals(full, Path.GetPathRoot(full), StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+
+            string[] protectedDirs =
+            {
+                Environment.CurrentDirectory,
+                System.Windows.Forms.Application.StartupPath,
+                SettingsManager.Instance.DownloadDir,
+                userProfile,
+                Environment.GetFolderPath(Environment.SpecialFolder.Desktop),
+                Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+                string.IsNullOrEmpty(userProfile) ? null : Path.Combine(userProfile, "Downloads"),
+            };
+
+            foreach (string dir in protectedDirs)
+            {
+                if (!string.IsNullOrWhiteSpace(dir) && SafePaths.PathsEqual(full, dir))
+                    return true;
+            }
+
             return false;
         }
 

@@ -255,6 +255,8 @@
     <Compile Include="Utilities\FileSystemUtilities.cs" />
     <Compile Include="Utilities\Logger.cs" />
     <Compile Include="Utilities\MirrorKeyProvider.cs" />
+    <Compile Include="Utilities\ProcessArgs.cs" />
+    <Compile Include="Utilities\SafePaths.cs" />
     <Compile Include="QuestForm.cs">
       <SubType>Form</SubType>
     </Compile>
