@@ -108,21 +108,6 @@ namespace AndroidSideloader
             _settings.Save();
         }
 
-        public void btnUploadDebug_click(object sender, EventArgs e)
-        {
-            if (File.Exists($"{_settings.CurrentLogPath}"))
-            {
-                string UUID = SideloaderUtilities.UUID();
-                string debugLogPath = $"{Environment.CurrentDirectory}\\{UUID}.log";
-                System.IO.File.Copy("debuglog.txt", debugLogPath);
-
-                Clipboard.SetText(UUID);
-
-                _ = RCLONE.runRcloneCommand_UploadConfig($"copy \"{debugLogPath}\" RSL-gameuploads:DebugLogs");
-                _ = MessageBox.Show($"Your debug log has been copied to the server. ID: {UUID}");
-            }
-        }
-
         public void btnResetDebug_click(object sender, EventArgs e)
         {
             if (File.Exists($"{_settings.CurrentLogPath}"))

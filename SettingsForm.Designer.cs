@@ -71,7 +71,6 @@
             this.openBackupDirectory = new AndroidSideloader.RoundButton();
             this.btnOpenDebug = new AndroidSideloader.RoundButton();
             this.btnResetDebug = new AndroidSideloader.RoundButton();
-            this.btnUploadDebug = new AndroidSideloader.RoundButton();
             this.applyButton = new AndroidSideloader.RoundButton();
             this.resetSettingsButton = new AndroidSideloader.RoundButton();
             this.toggleProxy = new AndroidSideloader.ToggleSwitch();
@@ -657,32 +656,6 @@
             this.btnResetDebug.Transparency = false;
             this.btnResetDebug.Click += new System.EventHandler(this.btnResetDebug_click);
             // 
-            // btnUploadDebug
-            // 
-            this.btnUploadDebug.Active1 = System.Drawing.Color.FromArgb(((int)(((byte)(50)))), ((int)(((byte)(55)))), ((int)(((byte)(65)))));
-            this.btnUploadDebug.Active2 = System.Drawing.Color.FromArgb(((int)(((byte)(50)))), ((int)(((byte)(55)))), ((int)(((byte)(65)))));
-            this.btnUploadDebug.BackColor = System.Drawing.Color.Transparent;
-            this.btnUploadDebug.Cursor = System.Windows.Forms.Cursors.Hand;
-            this.btnUploadDebug.DialogResult = System.Windows.Forms.DialogResult.OK;
-            this.btnUploadDebug.Disabled1 = System.Drawing.Color.FromArgb(((int)(((byte)(32)))), ((int)(((byte)(35)))), ((int)(((byte)(45)))));
-            this.btnUploadDebug.Disabled2 = System.Drawing.Color.FromArgb(((int)(((byte)(25)))), ((int)(((byte)(28)))), ((int)(((byte)(35)))));
-            this.btnUploadDebug.DisabledStrokeColor = System.Drawing.Color.FromArgb(((int)(((byte)(50)))), ((int)(((byte)(55)))), ((int)(((byte)(65)))));
-            this.btnUploadDebug.Font = new System.Drawing.Font("Segoe UI", 9F);
-            this.btnUploadDebug.ForeColor = System.Drawing.Color.White;
-            this.btnUploadDebug.Inactive1 = System.Drawing.Color.FromArgb(((int)(((byte)(40)))), ((int)(((byte)(44)))), ((int)(((byte)(52)))));
-            this.btnUploadDebug.Inactive2 = System.Drawing.Color.FromArgb(((int)(((byte)(40)))), ((int)(((byte)(44)))), ((int)(((byte)(52)))));
-            this.btnUploadDebug.Location = new System.Drawing.Point(216, 560);
-            this.btnUploadDebug.Name = "btnUploadDebug";
-            this.btnUploadDebug.Radius = 5;
-            this.btnUploadDebug.Size = new System.Drawing.Size(90, 28);
-            this.btnUploadDebug.Stroke = true;
-            this.btnUploadDebug.StrokeColor = System.Drawing.Color.FromArgb(((int)(((byte)(60)))), ((int)(((byte)(65)))), ((int)(((byte)(75)))));
-            this.btnUploadDebug.TabIndex = 19;
-            this.btnUploadDebug.Text = "Upload Log";
-            this.btnUploadDebug.TextXOffset = 0;
-            this.btnUploadDebug.Transparency = false;
-            this.btnUploadDebug.Click += new System.EventHandler(this.btnUploadDebug_click);
-            // 
             // applyButton
             // 
             this.applyButton.Active1 = System.Drawing.Color.FromArgb(((int)(((byte)(113)))), ((int)(((byte)(223)))), ((int)(((byte)(193)))));
@@ -856,7 +829,6 @@
             this.Controls.Add(this.lblDebugSection);
             this.Controls.Add(this.btnOpenDebug);
             this.Controls.Add(this.btnResetDebug);
-            this.Controls.Add(this.btnUploadDebug);
             this.Controls.Add(this.crashlogID);
             this.Controls.Add(this.applyButton);
             this.Controls.Add(this.resetSettingsButton);
@@ -924,7 +896,6 @@
         private RoundButton openBackupDirectory;
         private RoundButton btnOpenDebug;
         private RoundButton btnResetDebug;
-        private RoundButton btnUploadDebug;
         private RoundButton applyButton;
         private RoundButton resetSettingsButton;
 

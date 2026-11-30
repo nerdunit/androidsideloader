@@ -180,7 +180,6 @@ namespace AndroidSideloader
                     Properties.Settings.Default.AppPackages += listItem.SubItems[Donors.PackageNameIndex].Text + "\n";
                 Properties.Settings.Default.Save();
             }
-            MainForm.newPackageUpload();
             Close();
         }
 

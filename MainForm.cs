@@ -1812,20 +1812,29 @@ namespace AndroidSideloader
                         string currentlyUploading = GameName;
                         changeTitle("Uploading to server, you can continue to use Rookie while it uploads.");
 
-                        // Get size of pending zip upload and write to text file
-                        long zipSize = new FileInfo($"{settings.MainDir}\\{gameZipName}").Length;
-                        File.WriteAllText($"{settings.MainDir}\\{gameName}.txt", zipSize.ToString());
-                        // Upload size file.
-                        _ = RCLONE.runRcloneCommand_UploadConfig($"copy \"{settings.MainDir}\\{gameName}.txt\" RSL-gameuploads:");
-                        // Upload zip.
-                        _ = RCLONE.runRcloneCommand_UploadConfig($"copy \"{settings.MainDir}\\{gameZipName}\" RSL-gameuploads:");
+                        try
+                        {
+                            // Get size of pending zip upload and write to text file
+                            long zipSize = new FileInfo($"{settings.MainDir}\\{gameZipName}").Length;
+                            File.WriteAllText($"{settings.MainDir}\\{gameName}.txt", zipSize.ToString());
+                            // Upload size file.
+                            _ = RCLONE.runRcloneCommand_UploadConfig($"copy \"{settings.MainDir}\\{gameName}.txt\" RSL-gameuploads:");
+                            // Upload zip.
+                            _ = RCLONE.runRcloneCommand_UploadConfig($"copy \"{settings.MainDir}\\{gameZipName}\" RSL-gameuploads:");
 
-                        // Delete files once uploaded.
-                        File.Delete($"{settings.MainDir}\\{gameName}.txt");
-                        File.Delete($"{settings.MainDir}\\{gameZipName}");
-
-                        this.Invoke(() => FlexibleMessageBox.Show(Program.form, $"Upload of {currentlyUploading} is complete! Thank you for your contribution!"));
-                        FileSystemUtilities.TryDeleteDirectory($"{settings.MainDir}\\{packageName}");
+                            this.Invoke(() => FlexibleMessageBox.Show(Program.form, $"Upload of {currentlyUploading} is complete! Thank you for your contribution!"));
+                        }
+                        catch (Exception ex)
+                        {
+                            _ = Logger.Log($"Upload of {currentlyUploading} failed: {ex.Message}", LogLevel.ERROR);
+                        }
+                        finally
+                        {
+                            // Always remove the size file, zip and extracted folder (which holds HWID.txt)
+                            try { File.Delete($"{settings.MainDir}\\{gameName}.txt"); } catch { }
+                            try { File.Delete($"{settings.MainDir}\\{gameZipName}"); } catch { }
+                            FileSystemUtilities.TryDeleteDirectory($"{settings.MainDir}\\{packageName}");
+                        }
                     })
                     {
                         IsBackground = true
@@ -3281,40 +3290,46 @@ namespace AndroidSideloader
                             File.Delete($"{settings.MainDir}\\{gameName}.txt");
                         }
 
-                        string path = $"{settings.MainDir}\\7z.exe";
-                        string cmd = $"7z a -mx1 \"{settings.MainDir}\\{gameZipName}\" .\\{game.Pckgcommand}\\*";
-                        Program.form.changeTitle("Zipping extracted application...");
-                        _ = ADB.RunCommandToString(cmd, path);
-                        if (Directory.Exists($"{settings.MainDir}\\{game.Pckgcommand}"))
+                        try
                         {
-                            FileSystemUtilities.TryDeleteDirectory($"{settings.MainDir}\\{game.Pckgcommand}");
+                            string path = $"{settings.MainDir}\\7z.exe";
+                            string cmd = $"7z a -mx1 \"{settings.MainDir}\\{gameZipName}\" .\\{game.Pckgcommand}\\*";
+                            Program.form.changeTitle("Zipping extracted application...");
+                            _ = ADB.RunCommandToString(cmd, path);
+                            if (Directory.Exists($"{settings.MainDir}\\{game.Pckgcommand}"))
+                            {
+                                FileSystemUtilities.TryDeleteDirectory($"{settings.MainDir}\\{game.Pckgcommand}");
+                            }
+                            Program.form.changeTitle("Uploading to server, you can continue to use Rookie while it uploads.");
+
+                            // Get size of pending zip upload and write to text file
+                            long zipSize = new FileInfo($"{settings.MainDir}\\{gameZipName}").Length;
+                            File.WriteAllText($"{settings.MainDir}\\{gameName}.txt", zipSize.ToString());
+                            // Upload size file.
+                            _ = RCLONE.runRcloneCommand_UploadConfig($"copy \"{settings.MainDir}\\{gameName}.txt\" RSL-gameuploads:");
+                            // Upload zip.
+                            _ = RCLONE.runRcloneCommand_UploadConfig($"copy \"{settings.MainDir}\\{gameZipName}\" RSL-gameuploads:");
+
+                            if (game.isUpdate)
+                            {
+                                settings.SubmittedUpdates += game.Pckgcommand + "\n";
+                                settings.Save();
+                            }
                         }
-                        Program.form.changeTitle("Uploading to server, you can continue to use Rookie while it uploads.");
-
-                        // Get size of pending zip upload and write to text file
-                        long zipSize = new FileInfo($"{settings.MainDir}\\{gameZipName}").Length;
-                        File.WriteAllText($"{settings.MainDir}\\{gameName}.txt", zipSize.ToString());
-                        // Upload size file.
-                        _ = RCLONE.runRcloneCommand_UploadConfig($"copy \"{settings.MainDir}\\{gameName}.txt\" RSL-gameuploads:");
-                        // Upload zip.
-                        _ = RCLONE.runRcloneCommand_UploadConfig($"copy \"{settings.MainDir}\\{gameZipName}\" RSL-gameuploads:");
-
-                        if (game.isUpdate)
+                        catch (Exception ex)
                         {
-                            settings.SubmittedUpdates += game.Pckgcommand + "\n";
-                            settings.Save();
+                            _ = Logger.Log($"Upload of {game.Uploadgamename} failed: {ex.Message}", LogLevel.ERROR);
                         }
-
-                        // Delete files once uploaded.
-                        if (File.Exists($"{settings.MainDir}\\{gameName}.txt"))
+                        finally
                         {
-                            File.Delete($"{settings.MainDir}\\{gameName}.txt");
+                            // Always remove the size file, zip and extracted folder (which holds HWID.txt)
+                            try { File.Delete($"{settings.MainDir}\\{gameName}.txt"); } catch { }
+                            try { File.Delete($"{settings.MainDir}\\{gameZipName}"); } catch { }
+                            if (Directory.Exists($"{settings.MainDir}\\{game.Pckgcommand}"))
+                            {
+                                FileSystemUtilities.TryDeleteDirectory($"{settings.MainDir}\\{game.Pckgcommand}");
+                            }
                         }
-                        if (File.Exists($"{settings.MainDir}\\{gameZipName}"))
-                        {
-                            File.Delete($"{settings.MainDir}\\{gameZipName}");
-                        }
-
                     })
                     {
                         IsBackground = true
@@ -3336,37 +3351,6 @@ namespace AndroidSideloader
             else
             {
                 FlexibleMessageBox.Show(Program.form, $"You are attempting to upload from an unknown device, please connect a Meta Quest device to upload", "Unknown Device", MessageBoxButtons.OK);
-            }
-        }
-
-        public static async void newPackageUpload()
-        {
-            if (!string.IsNullOrEmpty(settings.NonAppPackages) && !settings.ListUpped)
-            {
-                Random r = new Random();
-                int x = r.Next(9999);
-                int y = x;
-                File.WriteAllText($"{settings.MainDir}\\FreeOrNonVR{y}.txt", settings.NonAppPackages);
-                string path = $"{settings.MainDir}\\rclone\\rclone.exe";
-
-                Thread t1 = new Thread(() =>
-                {
-                    _ = ADB.RunCommandToString($"\"{settings.MainDir}\\rclone\\rclone.exe\" copy \"{settings.MainDir}\\FreeOrNonVR{y}.txt\" debuglogs:InstalledGamesList", path);
-                    File.Delete($"{settings.MainDir}\\FreeOrNonVR{y}.txt");
-                })
-                {
-                    IsBackground = true
-                };
-                t1.Start();
-
-                while (t1.IsAlive)
-                {
-                    await Task.Delay(100);
-                }
-
-                settings.ListUpped = true;
-                settings.Save();
-
             }
         }
 

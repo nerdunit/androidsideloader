@@ -73,7 +73,8 @@ namespace AndroidSideloader.Utilities
                 RedirectStandardOutput = true
             };
 
-            _ = Logger.Log($"Extract: 7z {string.Join(" ", args.Split(' ').Where(a => !a.StartsWith("-p")))}");
+            // Remove the whole -p argument (quoted or not) so no part of the password reaches the log
+            _ = Logger.Log($"Extract: 7z {Regex.Replace(args, "\\s-p(\"[^\"]*\"|\\S*)", "")}");
 
             // Throttle percent reports
             float lastReportedPercent = -1;

@@ -69,6 +69,7 @@ namespace AndroidSideloader
 
         public static void ProcessMetadataFromPublic()
         {
+            string metaRootToClean = null;
             try
             {
                 var sw = Stopwatch.StartNew();
@@ -101,6 +102,7 @@ namespace AndroidSideloader
                 }
 
                 _ = Logger.Log($"Extracting Metadata");
+                metaRootToClean = metaRoot;
                 Zip.ExtractFile(metaArchive, metaRoot, MainForm.PublicConfigFile.Password);
                 Logger.Log($"Extraction completed in {sw.ElapsedMilliseconds}ms");
                 sw.Restart();
@@ -164,13 +166,19 @@ namespace AndroidSideloader
                 {
                     _ = Logger.Log("Game list file not found in extracted metadata.", LogLevel.WARNING);
                 }
-
-                SafeDeleteDirectory(metaRoot);
             }
             catch (Exception e)
             {
                 _ = Logger.Log(e.Message);
                 _ = Logger.Log(e.StackTrace);
+            }
+            finally
+            {
+                // Remove the extracted meta folder (including any upload.config copy) even if processing failed
+                if (metaRootToClean != null)
+                {
+                    SafeDeleteDirectory(metaRootToClean);
+                }
             }
         }
 
