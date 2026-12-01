@@ -30,20 +30,66 @@ namespace AndroidSideloader
             }
         }
 
-        //List of all installed package names from connected device
-        //public static List<string> InstalledPackageNames = new List<string>();        //Remove folder from device
+        // Folders on the device that must never be deleted as a whole
+        private static readonly HashSet<string> ProtectedRemoteFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "/sdcard/Android/obb", "/sdcard/Android/data", "/sdcard/Android/media"
+        };
+
+        /// <summary>
+        /// True if a recursive delete of the device folder <paramref name="path"/> must be refused:
+        /// a relative path, one containing "..", /sdcard/Android/obb, /sdcard/Android/data,
+        /// /sdcard/Android/media, or anything with fewer than three levels (/, /sdcard, /sdcard/Android, ...).
+        /// /storage/emulated/0 and /storage/self/primary count as /sdcard.
+        /// </summary>
+        internal static bool IsProtectedRemoteFolder(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                return true;
+            }
+
+            string normalized = path.Trim().Replace('\\', '/');
+            if (!normalized.StartsWith("/"))
+            {
+                return true;
+            }
+
+            List<string> segments = normalized.Split('/').Where(s => s.Length > 0 && s != ".").ToList();
+            if (segments.Contains(".."))
+            {
+                return true;
+            }
+
+            string joined = "/" + string.Join("/", segments);
+            foreach (string alias in new[] { "/storage/emulated/0", "/storage/self/primary" })
+            {
+                if (joined.Equals(alias, StringComparison.OrdinalIgnoreCase) ||
+                    joined.StartsWith(alias + "/", StringComparison.OrdinalIgnoreCase))
+                {
+                    joined = "/sdcard" + joined.Substring(alias.Length);
+                    break;
+                }
+            }
+
+            int depth = joined.Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries).Length;
+            return depth < 3 || ProtectedRemoteFolders.Contains(joined);
+        }
+
+        // Removes a folder on the device, unless it is one of the protected folders above
         public static ProcessOutput RemoveFolder(string path)
         {
-            if (path == "/sdcard/Android/obb/" || path == "sdcard/Android/data/")
+            if (IsProtectedRemoteFolder(path))
             {
-                return null;
+                _ = Logger.Log($"Refused to delete device folder '{path}'", LogLevel.WARNING);
+                return new ProcessOutput("", $"Refused to delete {path} on the device.\n");
             }
-            return ADB.RunAdbCommandToString($"shell rm -r \"{path}\"");
+            return ADB.RunAdbArgs(new[] { "shell", "rm -r " + ADB.ShellQuote(path) });
         }
 
         public static ProcessOutput RemoveFile(string path)
         {
-            return ADB.RunAdbCommandToString($"shell rm -f \"{path}\"");
+            return ADB.RunAdbArgs(new[] { "shell", "rm -f " + ADB.ShellQuote(path) });
         }
 
         // adb subcommands an install.txt may use
@@ -289,6 +335,11 @@ namespace AndroidSideloader
         // Removes the game package and its OBB + Data Folders.
         public static ProcessOutput UninstallGame(string packagename)
         {
+            if (!ADB.CheckPackageName(packagename, "uninstall"))
+            {
+                return new ProcessOutput("", $"{packagename}: not a valid package name, nothing uninstalled.");
+            }
+
             ProcessOutput output = ADB.UninstallPackage(packagename);
             Program.form.changeTitle("");
             _ = Sideloader.RemoveFolder("/sdcard/Android/obb/" + packagename);
@@ -298,6 +349,11 @@ namespace AndroidSideloader
 
         public static void BackupGame(string packagename)
         {
+            if (!ADB.CheckPackageName(packagename, "back up save data"))
+            {
+                return;
+            }
+
             MainForm.backupFolder = settings.GetEffectiveBackupDir();
             if (!Directory.Exists(MainForm.backupFolder))
             {
@@ -311,7 +367,7 @@ namespace AndroidSideloader
             {
                 _ = Directory.CreateDirectory(CurrBackups);
             }
-            _ = ADB.RunAdbCommandToString($"pull \"/sdcard/Android/data/{packagename}\" \"{CurrBackups}\"");
+            _ = ADB.RunAdbArgs(new[] { "pull", $"/sdcard/Android/data/{packagename}", CurrBackups });
         }
 
         public static ProcessOutput DeleteFile(string GameName)
@@ -319,6 +375,10 @@ namespace AndroidSideloader
             ProcessOutput output = new ProcessOutput("", "");
 
             string packageName = Sideloader.gameNameToPackageName(GameName);
+            if (!ADB.CheckPackageName(packageName, "delete QU settings"))
+            {
+                return output;
+            }
 
             DialogResult dialogResult = FlexibleMessageBox.Show(Program.form, $"Are you sure you want to uninstall custom QU settings for {packageName}? this CANNOT be undone!", "WARNING!", MessageBoxButtons.YesNo);
             if (dialogResult != DialogResult.Yes)
@@ -337,8 +397,12 @@ namespace AndroidSideloader
             _ = new ProcessOutput("", "");
 
             string packageName = Sideloader.gameNameToPackageName(GameName);
+            if (!ADB.CheckPackageName(packageName, "extract the APK"))
+            {
+                return new ProcessOutput("", $"{packageName}: not a valid package name, APK not extracted.\n");
+            }
 
-            ProcessOutput output = ADB.RunAdbCommandToString("shell pm path " + packageName);
+            ProcessOutput output = ADB.RunAdbArgs(new[] { "shell", "pm path " + packageName });
 
             string apkPath = output.Output; //Get apk
 
@@ -355,7 +419,7 @@ namespace AndroidSideloader
                 File.Delete($"{settings.MainDir}\\{packageName}\\{packageName}.apk");
             }
 
-            output += ADB.RunAdbCommandToString("pull " + apkPath); //pull apk
+            output += ADB.RunAdbArgs(new[] { "pull", apkPath }); //pull apk
 
             if (Directory.Exists($"{settings.MainDir}\\{packageName}"))
             {

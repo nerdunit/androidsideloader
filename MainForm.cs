@@ -1321,6 +1321,11 @@ namespace AndroidSideloader
             Directory.CreateDirectory(CurrBackups);
 
             string packageName = Sideloader.gameNameToPackageName(selectedApp);
+            if (!ADB.CheckPackageName(packageName, "back up with adb"))
+            {
+                FlexibleMessageBox.Show(Program.form, $"{selectedApp} has an invalid package name and can't be backed up.", "Invalid package");
+                return;
+            }
             string backupFile = Path.Combine(CurrBackups, $"{packageName}.ab");
 
             FlexibleMessageBox.Show(Program.form,
@@ -1330,7 +1335,7 @@ namespace AndroidSideloader
             progressBar.IsIndeterminate = true;
 
             var output = await Task.Run(() =>
-                ADB.RunAdbCommandToString($"backup -f \"{backupFile}\" {packageName}")
+                ADB.RunAdbArgs(new[] { "backup", "-f", backupFile, packageName })
             );
 
             progressBar.IsIndeterminate = false;
@@ -1399,8 +1404,8 @@ namespace AndroidSideloader
 
                 var gameFolders = listOutput.Output
                     .Split(new[] { '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries)
-                    .Where(f => !string.IsNullOrWhiteSpace(f) && f.Contains("."))
                     .Select(f => f.Trim())
+                    .Where(f => SafePaths.IsValidPackageName(f))
                     .ToList();
 
                 totalGames = gameFolders.Count;
@@ -1413,7 +1418,7 @@ namespace AndroidSideloader
                     string gamePath = $"/sdcard/Android/data/{gameFolder}";
                     string backupPath = Path.Combine(CurrBackups, gameFolder);
 
-                    var pullOutput = ADB.RunAdbCommandToString($"pull \"{gamePath}\" \"{backupPath}\"", suppressLogging: true);
+                    var pullOutput = ADB.RunAdbArgs(new[] { "pull", gamePath, backupPath }, suppressLogging: true);
 
                     // Success = no errors and has content
                     bool hasContent = Directory.Exists(backupPath) && Directory.GetFileSystemEntries(backupPath).Length > 0;
@@ -1555,7 +1560,7 @@ namespace AndroidSideloader
 
                 // Determine if this is a date folder or a single game folder
                 bool isDateFolder = Regex.IsMatch(folderName, @"^\d{4}\.\d{2}\.\d{2}$");
-                bool isGameFolder = folderName.Contains(".") && !isDateFolder;
+                bool isGameFolder = SafePaths.IsValidPackageName(folderName) && !isDateFolder;
 
                 List<string> gameFoldersToRestore;
 
@@ -1571,7 +1576,7 @@ namespace AndroidSideloader
                     // Date folder or other: get all game subfolders
                     gameFoldersToRestore = Directory.GetDirectories(selectedFolder)
                         .Select(Path.GetFileName)
-                        .Where(f => !string.IsNullOrWhiteSpace(f) && f.Contains("."))
+                        .Where(f => SafePaths.IsValidPackageName(f))
                         .ToList();
                 }
 
@@ -1696,6 +1701,12 @@ namespace AndroidSideloader
             string selectedApp = ShowInstalledAppSelector("Select an app to share/upload");
             if (selectedApp == null)
             {
+                return;
+            }
+
+            if (!ADB.CheckPackageName(Sideloader.gameNameToPackageName(selectedApp), "share the app"))
+            {
+                FlexibleMessageBox.Show(Program.form, $"{selectedApp} has an invalid package name and can't be shared.", "Invalid package");
                 return;
             }
 
@@ -3157,6 +3168,11 @@ namespace AndroidSideloader
                 {
                     foreach (string newGamesToUpload in newGamesList)
                     {
+                        if (!ADB.CheckPackageName(newGamesToUpload, "check new app"))
+                        {
+                            continue;
+                        }
+
                         try
                         {
                             bool onapplist = false;
@@ -3190,7 +3206,7 @@ namespace AndroidSideloader
                                 }
 
                                 Logger.Log($"Pulling APK from path: {apppath}", LogLevel.INFO);
-                                _ = ADB.RunAdbCommandToString($"pull \"{apppath}\"");
+                                _ = ADB.RunAdbArgs(new[] { "pull", apppath });
 
                                 string apkLabel = GeneralUtilities.GetApkLabel(baseApkPath);
                                 Logger.Log($"AAPT application label: {apkLabel}", LogLevel.INFO);
@@ -3339,6 +3355,11 @@ namespace AndroidSideloader
 
         public async Task extractAndPrepareGameToUploadAsync(string GameName, string packagename, ulong installedVersionInt, bool isupdate)
         {
+            if (!ADB.CheckPackageName(packagename, "prepare upload"))
+            {
+                return;
+            }
+
             progressBar.IsIndeterminate = true;
             progressBar.OperationType = "";
 
@@ -4202,7 +4223,7 @@ namespace AndroidSideloader
                 // Also account for updates replacing existing installs
                 double effectiveRequiredMB = gameSizeMB;
 
-                if (!settings.NodeviceMode && DeviceConnected && !string.IsNullOrEmpty(packagename) &&
+                if (!settings.NodeviceMode && DeviceConnected && SafePaths.IsValidPackageName(packagename) &&
                     settings.InstalledApps.Contains(packagename))
                 {
                     try
@@ -4218,7 +4239,7 @@ namespace AndroidSideloader
                                 string apkPath = line.Substring(8).Trim();
                                 if (!string.IsNullOrEmpty(apkPath))
                                 {
-                                    string statOutput = ADB.RunAdbCommandToString($"shell stat -c %s \"{apkPath}\"", suppressLogging: true).Output.Trim();
+                                    string statOutput = ADB.RunAdbArgs(new[] { "shell", "stat -c %s " + ADB.ShellQuote(apkPath) }, suppressLogging: true).Output.Trim();
                                     if (long.TryParse(statOutput, out long apkBytes))
                                         installedSizeKB += apkBytes / 1024;
                                 }
@@ -5066,6 +5087,11 @@ namespace AndroidSideloader
 
         private void deleteOBB(string packagename)
         {
+            if (!ADB.CheckPackageName(packagename, "delete OBB folder"))
+            {
+                return;
+            }
+
             changeTitle("Deleting old OBB Folder...");
             Logger.Log("Attempting to delete old OBB Folder");
             ADB.RunAdbCommandToString($"shell rm -rf \"/sdcard/Android/obb/{packagename}\"");
@@ -5077,6 +5103,11 @@ namespace AndroidSideloader
         // Logic to compare OBB folders.
         private async Task<bool> compareOBBSizes(string packageName, string gameName, ProcessOutput output)
         {
+            if (!ADB.CheckPackageName(packageName, "compare OBB sizes"))
+            {
+                return false;
+            }
+
             string localFolderPath = Path.Combine(settings.DownloadDir, gameName, packageName);
 
             if (!Directory.Exists(localFolderPath))
@@ -5213,7 +5244,7 @@ namespace AndroidSideloader
             {
                 timerticked = true;
                 bool isinstalled = false;
-                if (settings.InstalledApps.Contains(CurrPCKG))
+                if (ADB.CheckPackageName(CurrPCKG, "reinstall") && settings.InstalledApps.Contains(CurrPCKG))
                 {
                     isinstalled = true;
                 }
@@ -5234,10 +5265,10 @@ namespace AndroidSideloader
                     changeTitle("Performing reinstall, please wait...");
                     _ = ADB.RunAdbCommandToString("kill-server");
                     _ = ADB.RunAdbCommandToString("devices");
-                    _ = ADB.RunAdbCommandToString($"pull /sdcard/Android/data/{CurrPCKG} \"{Environment.CurrentDirectory}\"");
+                    _ = ADB.RunAdbArgs(new[] { "pull", $"/sdcard/Android/data/{CurrPCKG}", Environment.CurrentDirectory });
                     _ = Sideloader.UninstallGame(CurrPCKG);
                     changeTitle("Reinstalling game");
-                    _ = ADB.RunAdbCommandToString($"install -g \"{CurrAPK}\"");
+                    _ = ADB.RunAdbArgs(new[] { "install", "-g", CurrAPK });
                     if (!string.IsNullOrEmpty(CurrPCKG) && Directory.Exists(Path.Combine(Environment.CurrentDirectory, CurrPCKG)))
                     {
                         _ = ADB.PushDirectory(Path.Combine(Environment.CurrentDirectory, CurrPCKG), $"/sdcard/Android/data/{CurrPCKG}");
@@ -6865,6 +6896,12 @@ function onYouTubeIframeAPIReady() {
             string selectedApp = ShowInstalledAppSelector("Select an app to pull to desktop");
             if (selectedApp == null)
             {
+                return;
+            }
+
+            if (!ADB.CheckPackageName(Sideloader.gameNameToPackageName(selectedApp), "pull the app"))
+            {
+                FlexibleMessageBox.Show(Program.form, $"{selectedApp} has an invalid package name and can't be pulled.", "Invalid package");
                 return;
             }
 

@@ -129,9 +129,23 @@ namespace AndroidSideloader
         }
 
         // Quotes a value for the device's sh: single quotes, with ' written as '\''.
-        private static string ShellQuote(string value)
+        public static string ShellQuote(string value)
         {
             return "'" + value.Replace("'", "'\\''") + "'";
+        }
+
+        /// <summary>
+        /// True if packageName is a valid Android package name and may be put into an adb command.
+        /// Otherwise logs that <paramref name="action"/> was refused and returns false.
+        /// </summary>
+        public static bool CheckPackageName(string packageName, string action)
+        {
+            if (SafePaths.IsValidPackageName(packageName))
+            {
+                return true;
+            }
+            _ = Logger.Log($"Refused to {action}: '{packageName}' is not a valid package name.", LogLevel.WARNING);
+            return false;
         }
 
         // The folder part of a device path ("/sdcard/a/b.txt" -> "/sdcard/a").
@@ -467,6 +481,11 @@ namespace AndroidSideloader
                     isReinstallEligible = true;
                 }
 
+                if (isReinstallEligible && !CheckPackageName(packagename, "reinstall"))
+                {
+                    return new ProcessOutput("", $"{gameName}: Install failed and could not reinstall: invalid package name.\n");
+                }
+
                 if (isReinstallEligible)
                 {
                     bool cancelClicked = false;
@@ -502,7 +521,7 @@ namespace AndroidSideloader
                             var packageManager = new PackageManager(client, device);
 
                             statusCallback?.Invoke("Backing up save data...");
-                            _ = RunAdbCommandToString($"pull \"/sdcard/Android/data/{packagename}\" \"{Environment.CurrentDirectory}\"");
+                            _ = RunAdbArgs(new[] { "pull", $"/sdcard/Android/data/{packagename}", Environment.CurrentDirectory });
 
                             statusCallback?.Invoke("Uninstalling old version...");
                             packageManager.UninstallPackage(packagename);
@@ -558,6 +577,11 @@ namespace AndroidSideloader
                 return new ProcessOutput("No OBB Folder found");
             }
 
+            if (!CheckPackageName(folderName, "copy OBB folder"))
+            {
+                return new ProcessOutput("", $"{gameName}: OBB transfer: skipped '{folderName}', not a valid package name\n");
+            }
+
             try
             {
                 var device = GetCurrentDevice();
@@ -573,8 +597,8 @@ namespace AndroidSideloader
                 progressCallback?.Invoke(0, null);
 
                 // Delete existing OBB folder and create new one
-                ExecuteShellCommand(client, device, $"rm -rf \"{remotePath}\"");
-                ExecuteShellCommand(client, device, $"mkdir -p \"{remotePath}\"");
+                ExecuteShellCommand(client, device, "rm -rf " + ShellQuote(remotePath));
+                ExecuteShellCommand(client, device, "mkdir -p " + ShellQuote(remotePath));
 
                 // Get all files to push and calculate total size
                 var files = Directory.GetFiles(localPath, "*", SearchOption.AllDirectories);
@@ -603,7 +627,7 @@ namespace AndroidSideloader
 
                         // Ensure remote directory exists
                         string remoteDir = remoteFilePath.Substring(0, remoteFilePath.LastIndexOf('/'));
-                        ExecuteShellCommand(client, device, $"mkdir -p \"{remoteDir}\"");
+                        ExecuteShellCommand(client, device, "mkdir -p " + ShellQuote(remoteDir));
 
                         var fileInfo = new FileInfo(file);
                         long fileSize = fileInfo.Length;
@@ -723,8 +747,13 @@ namespace AndroidSideloader
 
         public static ProcessOutput UninstallPackage(string package)
         {
+            if (!CheckPackageName(package, "uninstall"))
+            {
+                return new ProcessOutput("", $"{package}: not a valid package name, nothing uninstalled.");
+            }
+
             ProcessOutput output = new ProcessOutput("", "");
-            output += RunAdbCommandToString($"shell pm uninstall {package}");
+            output += RunAdbArgs(new[] { "shell", "pm uninstall " + package });
 
             // Prefix the output with the simple game name
             string label = Sideloader.gameNameToSimpleName(Sideloader.PackageNametoGameName(package));
