@@ -110,7 +110,17 @@ namespace AndroidSideloader
         public static bool hasUploadConfig = false;
         public static bool UsingPublicConfig = false;
         public static bool enviromentCreated = false;
-        public static PublicConfig PublicConfigFile;
+        private static PublicConfig _publicConfigFile;
+        // Setting it tells MirrorKeyProvider, which drops the cached key when the config changes.
+        public static PublicConfig PublicConfigFile
+        {
+            get => _publicConfigFile;
+            set
+            {
+                _publicConfigFile = value;
+                MirrorKeyProvider.SetActiveConfig(value);
+            }
+        }
         public static string storedIpPath;
         public static string aaptPath;
         private System.Windows.Forms.Timer _debounceTimer;
@@ -546,15 +556,13 @@ namespace AndroidSideloader
                         {
                             // Config file is structurally valid — test if server is reachable
                             string hostname = null;
-                            string baseUri = config.BaseUri;
-                            if (!baseUri.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
-                                !baseUri.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-                            {
-                                baseUri = "https://" + baseUri;
-                            }
-                            if (Uri.TryCreate(baseUri, UriKind.Absolute, out Uri uri))
+                            if (MirrorKeyProvider.IsValidMirrorUri(config.BaseUri, out Uri uri))
                             {
                                 hostname = uri.Host;
+                            }
+                            else
+                            {
+                                Logger.Log($"public.json baseUri must be an https:// URL ({config.BaseUri}); showing the startup dialog", LogLevel.WARNING);
                             }
 
                             if (!string.IsNullOrEmpty(hostname))
@@ -4752,8 +4760,19 @@ namespace AndroidSideloader
                             {
                                 MirrorKeyProvider.GetApiKey();
                                 string chunkedUrl = MirrorKeyProvider.GetBaseUri(PublicConfigFile.BaseUri).TrimEnd('/') + "/" + hashForUrl;
+                                // Never send the key (or the request) over anything but https.
+                                if (!MirrorKeyProvider.IsValidMirrorUri(chunkedUrl, out _))
+                                {
+                                    _ = Logger.Log($"Refusing public mirror download: the mirror URL must be an https:// URL ({chunkedUrl})", LogLevel.ERROR);
+                                    return null;
+                                }
                                 return new ChunkedDownloader(chunkedUrl, destinationDir);
                             }).ConfigureAwait(true);
+                            if (downloader == null)
+                            {
+                                gameDownloadOutput = new ProcessOutput("", "Download error: the public mirror URL in public.json must start with https://");
+                                break;
+                            }
                         }
                         else
                         {

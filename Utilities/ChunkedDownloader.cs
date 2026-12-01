@@ -77,7 +77,8 @@ namespace AndroidSideloader.Utilities
             string remotePath = uri.AbsolutePath.TrimStart('/');
 
             ApiKey = MirrorKeyProvider.GetApiKey();
-            string extraArgs = MirrorKeyProvider.BuildRcloneArgs(ApiKey);
+            if (!MirrorKeyProvider.TryBuildRcloneArgs(ApiKey, baseUrl, out string extraArgs))
+                throw new ArgumentException("The public mirror URL must be an https:// URL.", nameof(baseUrl));
             string rcloneArgs = $"serve http \":http:/{remotePath}\" --http-url {baseOrigin} --addr 127.0.0.1:0 --read-only {extraArgs}";
 
             _baseUrl = StartRcloneProxy(rcloneArgs, null);

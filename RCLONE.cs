@@ -316,7 +316,11 @@ namespace AndroidSideloader
             //set http source & args (key is short-lived; see MirrorKeyProvider)
             string apiKey = MirrorKeyProvider.GetApiKey();
             string baseUri = MirrorKeyProvider.GetBaseUri(MainForm.PublicConfigFile.BaseUri);
-            command += $" --http-url {baseUri} {MirrorKeyProvider.BuildRcloneArgs(apiKey)}";
+            if (!MirrorKeyProvider.TryBuildRcloneArgs(apiKey, baseUri, out string mirrorArgs))
+            {
+                return new ProcessOutput("Failed to fetch from public mirror.", "Failed to fetch from public mirror.\nThe mirror URL in public.json must start with https://");
+            }
+            command += $" --http-url {baseUri} {mirrorArgs}";
             rclone.StartInfo.FileName = Path.Combine(Environment.CurrentDirectory, "rclone", "rclone.exe");
             rclone.StartInfo.Arguments = command;
             rclone.StartInfo.RedirectStandardInput = true;

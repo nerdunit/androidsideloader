@@ -1,30 +1,40 @@
+using AndroidSideloader.Models;
 using Newtonsoft.Json;
 using System;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Net.Http;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace AndroidSideloader.Utilities
 {
     /// <summary>
     /// Provides the short-lived API key used for public-mirror requests, including caching and refresh.
+    /// The key is requested from the mirror itself: <c>{public.json baseUri}key</c>. No mirror host is
+    /// hard-coded; any mirror configured through public.json is used, but only over https.
     /// </summary>
     public static class MirrorKeyProvider
     {
-        private const string KeyEndpoint = "https://vrsrc.fyi/api/mirror/app-key";
-        private const string KeyEndpointHost = "vrsrc.fyi";
-
         // Never ask the key service more than once per this interval, even after a 403.
         private static readonly TimeSpan MinRefreshInterval = TimeSpan.FromSeconds(60);
         // Back-off after key_pending, network errors and unexpected responses.
         private static readonly TimeSpan RetryBackoff = TimeSpan.FromSeconds(60);
-        // Back-off after the service rejects the build secret (invalid / retired / suspended).
+        // Back-off after the service rejects the build secret (invalid / retired / suspended),
+        // or when the mirror has no key endpoint at all.
         private static readonly TimeSpan RejectedBackoff = TimeSpan.FromMinutes(10);
+        // Back-off after 429 when the response has no usable Retry-After.
+        private static readonly TimeSpan SlowDownBackoff = TimeSpan.FromMinutes(5);
+        private static readonly TimeSpan MaxSlowDownBackoff = TimeSpan.FromHours(1);
+        private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(15);
+
+        // The mirror only accepts requests whose User-Agent contains "rclone/v1.7".
+        private static readonly string KeyRequestUserAgent = $"rclone/v1.76.0 Rookie/{Updater.LocalVersion}";
 
         private static readonly byte[] CacheEntropy = Encoding.UTF8.GetBytes("Rookie.MirrorKeyCache.v1");
         private static readonly Regex InstallIdRegex = new Regex("^[A-Za-z0-9_-]{8,64}$", RegexOptions.Compiled);
@@ -35,14 +45,24 @@ namespace AndroidSideloader.Utilities
         private static readonly string _clientId = ReadBuildMetadata("CLIENT_ID");
         private static readonly string _buildSecret = ReadBuildMetadata("BUILD_SECRET");
 
+        // Set from any thread by SetActiveConfig (no lock, so the UI thread never waits on a key request);
+        // applied under _lock by SyncConfigLocked.
+        private static volatile ActiveConfig _activeConfig;
+        private static string _appliedConfigId;
+
         private static CachedKey _current;
         private static bool _cacheLoaded;
-        private static bool _endpointDnsChecked;
         private static bool _warnedNotConfigured;
         private static string _dnsCheckedMirrorHost;
         private static DateTime _nextAttemptUtc = DateTime.MinValue;
 
-        private enum FetchStatus { Success, Pending, Rejected, Failed }
+        private enum FetchStatus { Success, Pending, Rejected, SlowDown, NoKeyService, Failed }
+
+        private sealed class ActiveConfig
+        {
+            public string BaseUri;
+            public string Id;
+        }
 
         private class CachedKey
         {
@@ -51,6 +71,8 @@ namespace AndroidSideloader.Utilities
             [JsonProperty("refreshAfter")] public DateTime RefreshAfter { get; set; }
             [JsonProperty("expiresAt")] public DateTime ExpiresAt { get; set; }
             [JsonProperty("fetchedAt")] public DateTime FetchedAt { get; set; }
+            // Fingerprint of the public.json the key was issued for (see ConfigFingerprint).
+            [JsonProperty("configId")] public string ConfigId { get; set; }
         }
 
         /// <summary>True when both the client ID and build secret were embedded at build time.</summary>
@@ -58,7 +80,42 @@ namespace AndroidSideloader.Utilities
             !string.IsNullOrWhiteSpace(_clientId) && !string.IsNullOrWhiteSpace(_buildSecret);
 
         /// <summary>
-        /// Returns a usable API key, requesting a new one from the key service when the cached key
+        /// True if <paramref name="value"/> is an absolute https URL with a host, and no user info,
+        /// query, fragment, whitespace or control characters. Any host is allowed.
+        /// </summary>
+        public static bool IsValidMirrorUri(string value, out Uri uri)
+        {
+            uri = null;
+            if (string.IsNullOrWhiteSpace(value) || value.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
+                return false;
+            if (!Uri.TryCreate(value, UriKind.Absolute, out Uri parsed))
+                return false;
+            if (parsed.Scheme != Uri.UriSchemeHttps ||
+                string.IsNullOrEmpty(parsed.Host) ||
+                !string.IsNullOrEmpty(parsed.UserInfo) ||
+                !string.IsNullOrEmpty(parsed.Query) ||
+                !string.IsNullOrEmpty(parsed.Fragment))
+            {
+                return false;
+            }
+            uri = parsed;
+            return true;
+        }
+
+        /// <summary>
+        /// Tells the provider which public.json is in use. Called whenever MainForm.PublicConfigFile is set.
+        /// If the config differs from the one the cached key was issued for, the cached key is dropped
+        /// on the next key access, because a new config may point at a different service.
+        /// </summary>
+        public static void SetActiveConfig(PublicConfig config)
+        {
+            _activeConfig = config == null || string.IsNullOrWhiteSpace(config.BaseUri)
+                ? null
+                : new ActiveConfig { BaseUri = config.BaseUri.Trim(), Id = ConfigFingerprint(config) };
+        }
+
+        /// <summary>
+        /// Returns a usable API key, requesting a new one from the mirror's key endpoint when the cached key
         /// is past its refreshAfter time. Returns null if no unexpired key is available.
         /// May block on network I/O (and, while the service reports key_pending with no cached key,
         /// for up to a minute) — never call it from the UI thread.
@@ -68,6 +125,7 @@ namespace AndroidSideloader.Utilities
             lock (_lock)
             {
                 EnsureCacheLoaded();
+                SyncConfigLocked();
 
                 DateTime now = DateTime.UtcNow;
                 if (_current != null && now < _current.RefreshAfter)
@@ -82,22 +140,34 @@ namespace AndroidSideloader.Utilities
 
         /// <summary>
         /// Returns the mirror base URI issued with the current key, or <paramref name="fallback"/>
-        /// (the baseUri from public.json) when no key has been obtained.
+        /// (the baseUri from public.json) when no key has been obtained or the issued one isn't https.
         /// </summary>
         public static string GetBaseUri(string fallback)
         {
             lock (_lock)
             {
                 EnsureCacheLoaded();
+                SyncConfigLocked();
                 string baseUri = _current?.BaseUri;
-                return !string.IsNullOrWhiteSpace(baseUri) ? baseUri : fallback;
+                return !string.IsNullOrWhiteSpace(baseUri) && IsValidMirrorUri(baseUri, out _) ? baseUri : fallback;
             }
         }
 
-        /// <summary>Builds the rclone arguments that authenticate against the public mirror.</summary>
-        public static string BuildRcloneArgs(string apiKey)
+        /// <summary>
+        /// Builds the rclone arguments for a public-mirror request to <paramref name="targetUrl"/>.
+        /// Returns false, and builds nothing, if the URL isn't a valid https URL: the request must then
+        /// not be sent at all, so the key never goes out over plain http.
+        /// </summary>
+        public static bool TryBuildRcloneArgs(string apiKey, string targetUrl, out string args)
         {
-            string args = " --tpslimit 1.0 --tpslimit-burst 3";
+            args = null;
+            if (!IsValidMirrorUri(targetUrl, out _))
+            {
+                Logger.Log($"Refusing public mirror request: the mirror URL must be an https:// URL ({targetUrl}).", LogLevel.ERROR);
+                return false;
+            }
+
+            args = " --tpslimit 1.0 --tpslimit-burst 3";
             if (!string.IsNullOrWhiteSpace(apiKey))
             {
                 args += $" --header \"X-API-Key: {apiKey}\"";
@@ -106,7 +176,7 @@ namespace AndroidSideloader.Utilities
             {
                 Logger.Log("No public mirror API key is available; the mirror will reject requests.", LogLevel.WARNING);
             }
-            return args;
+            return true;
         }
 
         /// <summary>True if rclone/HTTP error text indicates the mirror answered 403.</summary>
@@ -125,6 +195,7 @@ namespace AndroidSideloader.Utilities
             lock (_lock)
             {
                 EnsureCacheLoaded();
+                SyncConfigLocked();
                 DateTime now = DateTime.UtcNow;
 
                 // Another caller already replaced the rejected key.
@@ -158,6 +229,33 @@ namespace AndroidSideloader.Utilities
             return null;
         }
 
+        // Must be called with _lock held, after EnsureCacheLoaded.
+        // Drops the cached key if it was issued for a different public.json than the active one.
+        private static void SyncConfigLocked()
+        {
+            ActiveConfig config = _activeConfig;
+            if (config == null)
+                return;
+
+            if (_current != null && !string.Equals(_current.ConfigId, config.Id, StringComparison.Ordinal))
+            {
+                Logger.Log("Mirror config changed; discarding the cached API key.");
+                _current = null;
+                ClearCache();
+            }
+
+            if (!string.Equals(_appliedConfigId, config.Id, StringComparison.Ordinal))
+            {
+                if (_appliedConfigId != null)
+                {
+                    // A different mirror: the old throttle and DNS check belong to the old one.
+                    _nextAttemptUtc = DateTime.MinValue;
+                    _dnsCheckedMirrorHost = null;
+                }
+                _appliedConfigId = config.Id;
+            }
+        }
+
         // Must be called with _lock held. Returns true if a new key was stored.
         private static bool FetchLocked(bool allowPendingWait)
         {
@@ -172,16 +270,30 @@ namespace AndroidSideloader.Utilities
                 return false;
             }
 
-            EnsureEndpointDns();
+            ActiveConfig config = _activeConfig;
+            if (config == null)
+            {
+                Logger.Log("No public mirror config is loaded; cannot request an API key.", LogLevel.WARNING);
+                return false;
+            }
+
+            if (!IsValidMirrorUri(config.BaseUri, out Uri baseUri))
+            {
+                Logger.Log($"Not requesting an API key: the public.json baseUri must be an https:// URL ({config.BaseUri}).", LogLevel.ERROR);
+                _nextAttemptUtc = DateTime.UtcNow + RejectedBackoff;
+                return false;
+            }
+            Uri endpoint = KeyEndpointFor(baseUri);
 
             for (int pass = 0; ; pass++)
             {
-                FetchStatus status = RequestKey(out CachedKey fresh);
+                FetchStatus status = RequestKey(endpoint, out CachedKey fresh, out TimeSpan? retryAfter);
                 DateTime now = DateTime.UtcNow;
 
                 switch (status)
                 {
                     case FetchStatus.Success:
+                        fresh.ConfigId = config.Id;
                         _current = fresh;
                         // Guards against a tight loop if the local clock is ahead of the server's.
                         _nextAttemptUtc = now + MinRefreshInterval;
@@ -200,7 +312,15 @@ namespace AndroidSideloader.Utilities
                         _nextAttemptUtc = now + RetryBackoff;
                         return false;
 
+                    case FetchStatus.SlowDown:
+                        TimeSpan wait = retryAfter.HasValue && retryAfter.Value > RetryBackoff ? retryAfter.Value : SlowDownBackoff;
+                        if (wait > MaxSlowDownBackoff) wait = MaxSlowDownBackoff;
+                        Logger.Log($"Mirror key endpoint asked us to slow down (429); next attempt in {wait.TotalMinutes:0} min.", LogLevel.WARNING);
+                        _nextAttemptUtc = now + wait;
+                        return false;
+
                     case FetchStatus.Rejected:
+                    case FetchStatus.NoKeyService:
                         _nextAttemptUtc = now + RejectedBackoff;
                         return false;
 
@@ -211,9 +331,21 @@ namespace AndroidSideloader.Utilities
             }
         }
 
-        private static FetchStatus RequestKey(out CachedKey key)
+        // The key endpoint is the mirror's baseUri followed by "key", e.g. https://mirror.example/key.
+        private static Uri KeyEndpointFor(Uri baseUri)
+        {
+            string text = baseUri.GetLeftPart(UriPartial.Path);
+            if (!text.EndsWith("/", StringComparison.Ordinal))
+                text += "/";
+            return new Uri(new Uri(text), "key");
+        }
+
+        // The mirror requires HTTPS + HTTP/2 + an rclone User-Agent for the key request too.
+        // .NET Framework's HttpWebRequest only speaks HTTP/1.1, so this uses WinHttpHandler (Windows 10+).
+        private static FetchStatus RequestKey(Uri endpoint, out CachedKey key, out TimeSpan? retryAfter)
         {
             key = null;
+            retryAfter = null;
             try
             {
                 string payload = JsonConvert.SerializeObject(new
@@ -223,66 +355,93 @@ namespace AndroidSideloader.Utilities
                     install_id = GetInstallId(),
                     app_version = Updater.LocalVersion
                 });
-                byte[] body = Encoding.UTF8.GetBytes(payload);
 
-                var request = (HttpWebRequest)WebRequest.Create(KeyEndpoint);
-                request.Method = "POST";
-                request.ContentType = "application/json";
-                request.Accept = "application/json";
-                request.UserAgent = $"Rookie/{Updater.LocalVersion}";
-                request.Timeout = 15000;
-                request.ReadWriteTimeout = 15000;
+                var handler = new WinHttpHandler
+                {
+                    WindowsProxyUsePolicy = WindowsProxyUsePolicy.UseWinInetProxy,
+                    AutomaticRedirection = false
+                };
                 IWebProxy proxy = GetProxy();
                 if (proxy != null)
-                    request.Proxy = proxy;
-
-                using (Stream requestStream = request.GetRequestStream())
                 {
-                    requestStream.Write(body, 0, body.Length);
+                    handler.WindowsProxyUsePolicy = WindowsProxyUsePolicy.UseCustomProxy;
+                    handler.Proxy = proxy;
                 }
 
-                using (var response = (HttpWebResponse)request.GetResponse())
-                using (var reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
+                using (var client = new HttpClient(handler, disposeHandler: true) { Timeout = RequestTimeout })
+                using (var request = new HttpRequestMessage(HttpMethod.Post, endpoint))
                 {
-                    CachedKey parsed = JsonConvert.DeserializeObject<CachedKey>(reader.ReadToEnd());
-                    if (parsed == null || string.IsNullOrWhiteSpace(parsed.ApiKey))
+                    request.Version = new Version(2, 0);
+                    request.Headers.TryAddWithoutValidation("User-Agent", KeyRequestUserAgent);
+                    request.Headers.Accept.ParseAdd("application/json");
+                    request.Content = new StringContent(payload, Encoding.UTF8, "application/json");
+
+                    // Run on the thread pool so no synchronization context can deadlock the wait.
+                    using (HttpResponseMessage response = Task.Run(() => client.SendAsync(request)).GetAwaiter().GetResult())
                     {
-                        Logger.Log("Mirror key service returned a response without an API key.", LogLevel.ERROR);
+                        string body = response.Content == null
+                            ? string.Empty
+                            : (Task.Run(() => response.Content.ReadAsStringAsync()).GetAwaiter().GetResult() ?? string.Empty);
+                        int code = (int)response.StatusCode;
+
+                        if (response.Version != null && response.Version.Major < 2)
+                            Logger.Log($"Mirror key request used HTTP/{response.Version}; the mirror expects HTTP/2.", LogLevel.WARNING);
+
+                        if (response.IsSuccessStatusCode)
+                        {
+                            CachedKey parsed = JsonConvert.DeserializeObject<CachedKey>(body);
+                            if (parsed == null || string.IsNullOrWhiteSpace(parsed.ApiKey))
+                            {
+                                Logger.Log("Mirror key endpoint returned a response without an API key.", LogLevel.ERROR);
+                                return FetchStatus.Failed;
+                            }
+
+                            if (!string.IsNullOrWhiteSpace(parsed.BaseUri) && !IsValidMirrorUri(parsed.BaseUri, out _))
+                            {
+                                Logger.Log($"Ignoring the non-https baseUri issued with the API key ({parsed.BaseUri}); using public.json's.", LogLevel.WARNING);
+                                parsed.BaseUri = null;
+                            }
+
+                            Normalize(parsed, DateTime.UtcNow);
+                            key = parsed;
+                            return FetchStatus.Success;
+                        }
+
+                        if (code == 503 && body.IndexOf("key_pending", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            return FetchStatus.Pending;
+                        }
+
+                        if (code == 429)
+                        {
+                            retryAfter = response.Headers.RetryAfter?.Delta
+                                ?? (response.Headers.RetryAfter?.Date - DateTimeOffset.UtcNow);
+                            return FetchStatus.SlowDown;
+                        }
+
+                        if (code == 403)
+                        {
+                            string reason = new[] { "invalid", "retired", "suspended" }
+                                .FirstOrDefault(r => body.IndexOf(r, StringComparison.OrdinalIgnoreCase) >= 0) ?? "unknown";
+                            Logger.Log($"Mirror key endpoint rejected this build (reason: {reason}). The build secret must be replaced and Rookie rebuilt.", LogLevel.ERROR);
+                            return FetchStatus.Rejected;
+                        }
+
+                        if (code == 404 || code == 405)
+                        {
+                            Logger.Log($"Mirror at {endpoint.Host} has no key endpoint (HTTP {code}); continuing without an API key.", LogLevel.WARNING);
+                            return FetchStatus.NoKeyService;
+                        }
+
+                        Logger.Log($"Mirror key endpoint returned HTTP {code}.", LogLevel.ERROR);
                         return FetchStatus.Failed;
                     }
-
-                    Normalize(parsed, DateTime.UtcNow);
-                    key = parsed;
-                    return FetchStatus.Success;
-                }
-            }
-            catch (WebException wex) when (wex.Response is HttpWebResponse errorResponse)
-            {
-                using (errorResponse)
-                {
-                    int code = (int)errorResponse.StatusCode;
-                    string errorBody = ReadBody(errorResponse);
-
-                    if (code == 503 && errorBody.IndexOf("key_pending", StringComparison.OrdinalIgnoreCase) >= 0)
-                    {
-                        return FetchStatus.Pending;
-                    }
-
-                    if (code == 403)
-                    {
-                        string reason = new[] { "invalid", "retired", "suspended" }
-                            .FirstOrDefault(r => errorBody.IndexOf(r, StringComparison.OrdinalIgnoreCase) >= 0) ?? "unknown";
-                        Logger.Log($"Mirror key service rejected this build (reason: {reason}). The build secret must be replaced and Rookie rebuilt.", LogLevel.ERROR);
-                        return FetchStatus.Rejected;
-                    }
-
-                    Logger.Log($"Mirror key service returned HTTP {code}.", LogLevel.ERROR);
-                    return FetchStatus.Failed;
                 }
             }
             catch (Exception ex)
             {
-                Logger.Log($"Could not reach the mirror key service: {ex.Message}", LogLevel.ERROR);
+                Exception inner = ex is AggregateException agg ? agg.Flatten().InnerException ?? ex : ex;
+                Logger.Log($"Could not reach the mirror key endpoint at {endpoint.Host}: {inner.Message}", LogLevel.ERROR);
                 return FetchStatus.Failed;
             }
         }
@@ -310,18 +469,19 @@ namespace AndroidSideloader.Utilities
             }
         }
 
-        private static string ReadBody(HttpWebResponse response)
+        // Identifies a public.json by its mirror URL and password, so reformatting the file doesn't count
+        // as a change but pointing it at another mirror (or another password) does.
+        private static string ConfigFingerprint(PublicConfig config)
         {
-            try
+            string baseUri = config.BaseUri?.Trim() ?? string.Empty;
+            if (Uri.TryCreate(baseUri, UriKind.Absolute, out Uri parsed))
+                baseUri = parsed.GetLeftPart(UriPartial.Path);
+            baseUri = baseUri.TrimEnd('/');
+
+            using (var sha = SHA256.Create())
             {
-                using (var reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
-                {
-                    return reader.ReadToEnd() ?? string.Empty;
-                }
-            }
-            catch
-            {
-                return string.Empty;
+                byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(baseUri + "\n" + (config.Password ?? string.Empty)));
+                return BitConverter.ToString(hash).Replace("-", "").ToLowerInvariant();
             }
         }
 
@@ -370,19 +530,41 @@ namespace AndroidSideloader.Utilities
             {
                 byte[] plain = ProtectedData.Unprotect(Convert.FromBase64String(blob), CacheEntropy, DataProtectionScope.CurrentUser);
                 CachedKey cached = JsonConvert.DeserializeObject<CachedKey>(Encoding.UTF8.GetString(plain));
-                if (cached != null && !string.IsNullOrWhiteSpace(cached.ApiKey) && DateTime.UtcNow < cached.ExpiresAt)
+                if (cached == null || string.IsNullOrWhiteSpace(cached.ApiKey) || DateTime.UtcNow >= cached.ExpiresAt)
+                    return;
+
+                ActiveConfig config = _activeConfig;
+                if (config != null && !string.Equals(cached.ConfigId, config.Id, StringComparison.Ordinal))
                 {
-                    _current = cached;
-                    Logger.Log($"Using cached public mirror API key (refresh after {cached.RefreshAfter:u}).");
-                    CheckMirrorHostDns(cached.BaseUri);
+                    // Issued for another public.json (or by a build that didn't record it).
+                    Logger.Log("Mirror config changed; discarding the cached API key.");
+                    ClearCache();
+                    return;
                 }
+
+                _current = cached;
+                Logger.Log($"Using cached public mirror API key (refresh after {cached.RefreshAfter:u}).");
+                CheckMirrorHostDns(cached.BaseUri);
             }
             catch (Exception)
             {
                 // Typically a settings.json copied from another machine or user account.
                 Logger.Log("Cached public mirror API key could not be read on this machine; a new one will be requested.", LogLevel.WARNING);
+                ClearCache();
+            }
+        }
+
+        private static void ClearCache()
+        {
+            try
+            {
+                var settings = SettingsManager.Instance;
                 settings.MirrorKeyCache = string.Empty;
                 settings.Save();
+            }
+            catch (Exception ex)
+            {
+                Logger.Log($"Could not clear the cached public mirror API key: {ex.Message}", LogLevel.WARNING);
             }
         }
 
@@ -403,15 +585,7 @@ namespace AndroidSideloader.Utilities
             }
         }
 
-        private static void EnsureEndpointDns()
-        {
-            if (_endpointDnsChecked) return;
-            _endpointDnsChecked = true;
-            try { DnsHelper.TestHostnameDns(KeyEndpointHost); }
-            catch (Exception ex) { Logger.Log($"DNS check for {KeyEndpointHost} failed: {ex.Message}", LogLevel.WARNING); }
-        }
-
-        // The key service may point at a different mirror host than public.json; make sure it resolves.
+        // The key response may point at a different mirror host than public.json; make sure it resolves.
         private static void CheckMirrorHostDns(string baseUri)
         {
             string host = TryGetHost(baseUri);
@@ -422,24 +596,18 @@ namespace AndroidSideloader.Utilities
             }
             _dnsCheckedMirrorHost = host;
 
-            string publicJsonHost = TryGetHost(MainForm.PublicConfigFile?.BaseUri);
+            string publicJsonHost = TryGetHost(_activeConfig?.BaseUri);
             if (string.Equals(host, publicJsonHost, StringComparison.OrdinalIgnoreCase))
-                return; // already checked at startup
+                return; // already checked when public.json was loaded
 
-            Logger.Log($"Public mirror host from key service: {host}");
+            Logger.Log($"Public mirror host from key response: {host}");
             try { DnsHelper.TestHostnameDns(host); }
             catch (Exception ex) { Logger.Log($"DNS check for {host} failed: {ex.Message}", LogLevel.WARNING); }
         }
 
         private static string TryGetHost(string uri)
         {
-            if (string.IsNullOrWhiteSpace(uri)) return null;
-            if (!uri.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
-                !uri.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-            {
-                uri = "https://" + uri;
-            }
-            return Uri.TryCreate(uri, UriKind.Absolute, out Uri parsed) ? parsed.Host : null;
+            return IsValidMirrorUri(uri, out Uri parsed) ? parsed.Host : null;
         }
 
         private static string ReadBuildMetadata(string key)
