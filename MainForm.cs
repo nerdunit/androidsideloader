@@ -6402,6 +6402,21 @@ CTRL + F4  - Instantly relaunch Rookie Sideloader");
                 var s = webView21.CoreWebView2.Settings;
                 s.IsScriptEnabled = true;       // allow IFrame API
                 s.IsWebMessageEnabled = true;   // allow PostWebMessageAsString from host
+#if !DEBUG
+                s.AreDevToolsEnabled = false;
+                webView21.AllowExternalDrop = false;
+#endif
+
+                // The player page may only navigate to itself or YouTube; popups never open
+                webView21.CoreWebView2.NavigationStarting += (sender, e) =>
+                {
+                    if (!IsAllowedTrailerUri(e.Uri))
+                    {
+                        Logger.Log($"Blocked trailer navigation to {e.Uri}", LogLevel.WARNING);
+                        e.Cancel = true;
+                    }
+                };
+                webView21.CoreWebView2.NewWindowRequested += (sender, e) => e.Handled = true;
 
                 ApplyWebViewRoundedCorners();
             }
@@ -6410,6 +6425,20 @@ CTRL + F4  - Instantly relaunch Rookie Sideloader");
                 enviromentCreated = true;
                 webView21.Hide();
             }
+        }
+
+        private static bool IsAllowedTrailerUri(string uriString)
+        {
+            if (string.Equals(uriString, "about:blank", StringComparison.OrdinalIgnoreCase)) return true;
+            if (!Uri.TryCreate(uriString, UriKind.Absolute, out Uri uri) || uri.Scheme != Uri.UriSchemeHttps) return false;
+
+            string host = uri.Host.ToLowerInvariant();
+            if (host == "app.local") return true;
+            foreach (string domain in new[] { "youtube.com", "youtube-nocookie.com", "ytimg.com" })
+            {
+                if (host == domain || host.EndsWith("." + domain, StringComparison.Ordinal)) return true;
+            }
+            return false;
         }
 
         private void InitializeTrailerPlayer()

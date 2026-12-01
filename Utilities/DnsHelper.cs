@@ -256,21 +256,81 @@ namespace AndroidSideloader.Utilities
 
         private static List<IPAddress> ResolveWithDns(string hostname, string dnsServer, int timeoutMs = 5000)
         {
-            using (var udp = new UdpClient { Client = { ReceiveTimeout = timeoutMs, SendTimeout = timeoutMs } })
+            var addresses = new List<IPAddress>();
+            hostname = hostname?.Trim().TrimEnd('.');
+            if (string.IsNullOrEmpty(hostname) || IPAddress.TryParse(hostname, out _))
+                return addresses;
+
+            ushort id = NewTransactionId();
+            byte[] query = BuildDnsQuery(hostname, id);
+
+            using (var udp = new UdpClient(AddressFamily.InterNetwork))
             {
-                byte[] query = BuildDnsQuery(hostname);
-                udp.Send(query, query.Length, new IPEndPoint(IPAddress.Parse(dnsServer), 53));
+                udp.Client.ReceiveTimeout = timeoutMs;
+                udp.Client.SendTimeout = timeoutMs;
+                // Connected socket: the OS drops datagrams from any other address or port
+                udp.Connect(IPAddress.Parse(dnsServer), 53);
+                udp.Send(query, query.Length);
+
                 IPEndPoint remoteEp = null;
-                return ParseDnsResponse(udp.Receive(ref remoteEp));
+                foreach (IPAddress ip in ParseDnsResponse(udp.Receive(ref remoteEp), id, hostname))
+                {
+                    if (IsPublicAddress(ip))
+                        addresses.Add(ip);
+                    else
+                        Logger.Log($"Ignoring non-public fallback DNS answer for {hostname}: {ip}", LogLevel.WARNING);
+                }
             }
+            return addresses;
         }
 
-        private static byte[] BuildDnsQuery(string hostname)
+        private static ushort NewTransactionId()
+        {
+            var bytes = new byte[2];
+            using (var rng = System.Security.Cryptography.RandomNumberGenerator.Create())
+                rng.GetBytes(bytes);
+            return (ushort)((bytes[0] << 8) | bytes[1]);
+        }
+
+        // True if the address is a normal internet address, not loopback, private, link-local or similar
+        internal static bool IsPublicAddress(IPAddress ip)
+        {
+            if (ip == null) return false;
+            if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+            if (IPAddress.IsLoopback(ip)) return false;
+
+            if (ip.AddressFamily == AddressFamily.InterNetwork)
+            {
+                byte[] b = ip.GetAddressBytes();
+                if (b[0] == 0 || b[0] == 10 || b[0] == 127) return false;     // this network, private, loopback
+                if (b[0] == 100 && b[1] >= 64 && b[1] <= 127) return false;    // carrier-grade NAT
+                if (b[0] == 169 && b[1] == 254) return false;                  // link-local
+                if (b[0] == 172 && b[1] >= 16 && b[1] <= 31) return false;     // private
+                if (b[0] == 192 && b[1] == 168) return false;                  // private
+                if (b[0] == 192 && b[1] == 0 && b[2] == 0) return false;       // IETF protocol assignments
+                if (b[0] == 198 && (b[1] == 18 || b[1] == 19)) return false;   // benchmarking
+                if (b[0] >= 224) return false;                                 // multicast, reserved, broadcast
+                return true;
+            }
+
+            if (ip.AddressFamily == AddressFamily.InterNetworkV6)
+            {
+                if (ip.Equals(IPAddress.IPv6None) || ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal || ip.IsIPv6Multicast)
+                    return false;
+                byte[] b = ip.GetAddressBytes();
+                if ((b[0] & 0xFE) == 0xFC) return false;                       // unique local fc00::/7
+                return true;
+            }
+
+            return false;
+        }
+
+        private static byte[] BuildDnsQuery(string hostname, ushort id)
         {
             using (var ms = new MemoryStream())
             using (var writer = new BinaryWriter(ms))
             {
-                writer.Write(IPAddress.HostToNetworkOrder((short)new Random().Next(0, ushort.MaxValue)));
+                writer.Write(IPAddress.HostToNetworkOrder((short)id));
                 writer.Write(IPAddress.HostToNetworkOrder((short)0x0100)); // Flags
                 writer.Write(IPAddress.HostToNetworkOrder((short)1));      // Questions
                 writer.Write(IPAddress.HostToNetworkOrder((short)0));      // Answer RRs
@@ -290,38 +350,72 @@ namespace AndroidSideloader.Utilities
             }
         }
 
-        private static List<IPAddress> ParseDnsResponse(byte[] response)
+        // Parses an A-record answer. Returns nothing unless the reply has our transaction ID,
+        // is a response (QR set), has RCODE 0 and repeats exactly the question we asked.
+        private static List<IPAddress> ParseDnsResponse(byte[] response, ushort expectedId, string hostname)
         {
             var addresses = new List<IPAddress>();
-            if (response.Length < 12) return addresses;
+            if (response == null || response.Length < 12) return addresses;
 
-            int pos = 12;
-            while (pos < response.Length && response[pos] != 0) pos += response[pos] + 1;
-            pos += 5;
+            ushort id = (ushort)((response[0] << 8) | response[1]);
+            if (id != expectedId) return addresses;
+            if ((response[2] & 0x80) == 0) return addresses;    // QR: must be a response
+            if ((response[2] & 0x02) != 0) return addresses;    // TC: truncated
+            if ((response[3] & 0x0F) != 0) return addresses;    // RCODE: must be NOERROR
 
+            int questionCount = (response[4] << 8) | response[5];
             int answerCount = (response[6] << 8) | response[7];
-            for (int i = 0; i < answerCount && pos + 12 <= response.Length; i++)
+            if (questionCount != 1) return addresses;
+
+            // Question: uncompressed labels that must match the name we asked for
+            int pos = 12;
+            var labels = new List<string>();
+            while (true)
             {
-                pos += (response[pos] & 0xC0) == 0xC0 ? 2 : SkipName(response, pos);
-                if (pos + 10 > response.Length) break;
+                if (pos >= response.Length) return addresses;
+                int len = response[pos];
+                if (len == 0) { pos++; break; }
+                if ((len & 0xC0) != 0 || pos + 1 + len > response.Length) return addresses;
+                labels.Add(Encoding.ASCII.GetString(response, pos + 1, len));
+                pos += 1 + len;
+            }
+            if (!string.Equals(string.Join(".", labels), hostname, StringComparison.OrdinalIgnoreCase)) return addresses;
+            if (pos + 4 > response.Length) return addresses;
+            ushort qType = (ushort)((response[pos] << 8) | response[pos + 1]);
+            ushort qClass = (ushort)((response[pos + 2] << 8) | response[pos + 3]);
+            if (qType != 1 || qClass != 1) return addresses;
+            pos += 4;
+
+            for (int i = 0; i < answerCount; i++)
+            {
+                pos = SkipName(response, pos);
+                if (pos < 0 || pos + 10 > response.Length) break;
 
                 ushort type = (ushort)((response[pos] << 8) | response[pos + 1]);
+                ushort cls = (ushort)((response[pos + 2] << 8) | response[pos + 3]);
                 ushort rdLength = (ushort)((response[pos + 8] << 8) | response[pos + 9]);
                 pos += 10;
 
                 if (pos + rdLength > response.Length) break;
-                if (type == 1 && rdLength == 4)
+                if (type == 1 && cls == 1 && rdLength == 4)
                     addresses.Add(new IPAddress(new[] { response[pos], response[pos + 1], response[pos + 2], response[pos + 3] }));
                 pos += rdLength;
             }
             return addresses;
         }
 
+        // Returns the position just past a (possibly compressed) name, or -1 if it runs off the end
         private static int SkipName(byte[] data, int pos)
         {
-            int start = pos;
-            while (pos < data.Length && data[pos] != 0) pos += data[pos] + 1;
-            return pos - start + 1;
+            while (pos < data.Length)
+            {
+                int len = data[pos];
+                if (len == 0) return pos + 1;
+                if ((len & 0xC0) == 0xC0) return pos + 2 <= data.Length ? pos + 2 : -1;
+                if ((len & 0xC0) != 0) return -1;
+                pos += 1 + len;
+            }
+            return -1;
         }
 
         public static IPAddress ResolveHostname(string hostname, bool alwaysTryFallback = false)
@@ -470,16 +564,31 @@ namespace AndroidSideloader.Utilities
 
         private static async Task HandleConnectRequest(NetworkStream clientStream, string target, CancellationToken ct)
         {
-            // Parse host:port
-            string[] parts = target.Split(':');
-            string host = parts[0];
-            int port = parts.Length > 1 && int.TryParse(parts[1], out int p) ? p : 443;
+            // Parse host:port. Only HTTPS (port 443) to public addresses is tunnelled.
+            int colon = target.LastIndexOf(':');
+            string host = colon > 0 ? target.Substring(0, colon) : target;
+            int port = 443;
+            if (colon > 0 && !int.TryParse(target.Substring(colon + 1), out port))
+                port = -1;
+
+            if (port != 443 || string.IsNullOrEmpty(host) || host.IndexOfAny(new[] { ':', '[', ']' }) >= 0)
+            {
+                Logger.Log($"DNS proxy refused CONNECT to {target}", LogLevel.WARNING);
+                await SendResponse(clientStream, "HTTP/1.1 403 Forbidden\r\n\r\n", ct);
+                return;
+            }
 
             // Resolve hostname
             IPAddress ip = ResolveHostname(host, alwaysTryFallback: true);
             if (ip == null)
             {
                 await SendResponse(clientStream, "HTTP/1.1 502 Bad Gateway\r\n\r\n", ct);
+                return;
+            }
+            if (!IsPublicAddress(ip))
+            {
+                Logger.Log($"DNS proxy refused CONNECT to {host} ({ip}): not a public address", LogLevel.WARNING);
+                await SendResponse(clientStream, "HTTP/1.1 403 Forbidden\r\n\r\n", ct);
                 return;
             }
 
@@ -509,17 +618,30 @@ namespace AndroidSideloader.Utilities
         {
             try
             {
-                var uri = new Uri(url);
+                // Plain HTTP is forwarded only to port 80 on public addresses
+                if (!Uri.TryCreate(url, UriKind.Absolute, out Uri uri) || uri.Scheme != Uri.UriSchemeHttp || uri.Port != 80)
+                {
+                    Logger.Log($"DNS proxy refused HTTP request to {url}", LogLevel.WARNING);
+                    await SendResponse(clientStream, "HTTP/1.1 403 Forbidden\r\n\r\n", ct);
+                    return;
+                }
+
                 IPAddress ip = ResolveHostname(uri.Host, alwaysTryFallback: true);
                 if (ip == null)
                 {
                     await SendResponse(clientStream, "HTTP/1.1 502 Bad Gateway\r\n\r\n", ct);
                     return;
                 }
+                if (!IsPublicAddress(ip))
+                {
+                    Logger.Log($"DNS proxy refused HTTP request to {uri.Host} ({ip}): not a public address", LogLevel.WARNING);
+                    await SendResponse(clientStream, "HTTP/1.1 403 Forbidden\r\n\r\n", ct);
+                    return;
+                }
 
                 using (var targetClient = new TcpClient())
                 {
-                    await targetClient.ConnectAsync(ip, uri.Port > 0 ? uri.Port : 80);
+                    await targetClient.ConnectAsync(ip, 80);
                     using (var targetStream = targetClient.GetStream())
                     {
                         // Modify request to use relative path
