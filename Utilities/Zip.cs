@@ -53,6 +53,59 @@ namespace AndroidSideloader.Utilities
             DoExtract(args);
         }
 
+        /// <summary>
+        /// Extracts a mirror game archive into <paramref name="stagingDir"/> (never straight into
+        /// <paramref name="destinationDir"/>), requires it to hold exactly one top-level folder named
+        /// <paramref name="gameName"/>, and moves that folder to destinationDir\gameName, replacing
+        /// any existing copy. Throws <see cref="ExtractionException"/> on any failure.
+        /// </summary>
+        public static void ExtractGameArchive(string sourceArchive, string stagingDir, string destinationDir, string gameName, string password)
+        {
+            string target;
+            try
+            {
+                if (!SafePaths.IsSafeName(gameName))
+                    throw new UnsafePathException($"Unsafe game name '{gameName}'.");
+                target = SafePaths.CombineUnder(destinationDir, gameName);
+
+                if (Directory.Exists(stagingDir))
+                    Directory.Delete(stagingDir, true);
+                Directory.CreateDirectory(stagingDir);
+            }
+            catch (Exception ex) when (ex is UnsafePathException || ex is IOException || ex is UnauthorizedAccessException)
+            {
+                _ = Logger.Log($"Cannot prepare extraction of '{gameName}': {ex.Message}", LogLevel.ERROR);
+                throw new ExtractionException(ex.Message);
+            }
+
+            ExtractFile(sourceArchive, stagingDir, password);
+
+            string[] dirs = Directory.GetDirectories(stagingDir);
+            string[] files = Directory.GetFiles(stagingDir);
+            if (files.Length != 0 || dirs.Length != 1 ||
+                !string.Equals(Path.GetFileName(dirs[0]), gameName, StringComparison.OrdinalIgnoreCase))
+            {
+                string found = string.Join(", ", dirs.Select(Path.GetFileName).Concat(files.Select(Path.GetFileName)).Take(5));
+                _ = Logger.Log($"Archive for '{gameName}' has an unexpected layout (top level: {found})", LogLevel.ERROR);
+                throw new ExtractionException($"The archive for {gameName} does not contain a single \"{gameName}\" folder.");
+            }
+
+            try
+            {
+                if (Directory.Exists(target))
+                {
+                    _ = Logger.Log($"Replacing existing game folder: {target}");
+                    Directory.Delete(target, true);
+                }
+                Directory.Move(dirs[0], target);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                _ = Logger.Log($"Cannot move extracted '{gameName}' into place: {ex.Message}", LogLevel.ERROR);
+                throw new ExtractionException($"Could not move the extracted game into place: {ex.Message}");
+            }
+        }
+
         private static string extractionError = null;
         private static bool errorMessageShown = false;
 

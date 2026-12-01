@@ -4839,7 +4839,13 @@ namespace AndroidSideloader
                             try
                             {
                                 changeTitle("Extracting " + gameName);
-                                Zip.ExtractFile($"{settings.DownloadDir}\\{gameNameHash}\\{gameNameHash}.7z.001", $"{settings.DownloadDir}", PublicConfigFile.Password);
+                                string hashDir = Path.Combine(settings.DownloadDir, gameNameHash);
+                                Zip.ExtractGameArchive(
+                                    Path.Combine(hashDir, gameNameHash + ".7z.001"),
+                                    Path.Combine(hashDir, "_x"),
+                                    settings.DownloadDir,
+                                    gameName,
+                                    PublicConfigFile.Password);
                                 changeTitle("");
                             }
                             catch (ExtractionException ex)

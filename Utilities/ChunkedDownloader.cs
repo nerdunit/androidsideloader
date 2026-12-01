@@ -95,9 +95,9 @@ namespace AndroidSideloader.Utilities
             _destinationDir = destinationDir;
             _settings = SettingsManager.Instance;
 
-            string configArg = !string.IsNullOrEmpty(configPath) ? $"--config \"{configPath}\"" : "";
+            string configArg = !string.IsNullOrEmpty(configPath) ? "--config " + ProcessArgs.Quote(configPath) : "";
             string pwArg = !string.IsNullOrEmpty(password) ? "--ask-password=false" : "";
-            string rcloneArgs = $"serve http \"{remotePath}\" --addr 127.0.0.1:0 --read-only {configArg} {pwArg}";
+            string rcloneArgs = $"serve http {ProcessArgs.Quote(remotePath)} --addr 127.0.0.1:0 --read-only {configArg} {pwArg}";
 
             _baseUrl = StartRcloneProxy(rcloneArgs, password);
 
@@ -220,13 +220,14 @@ namespace AndroidSideloader.Utilities
             string html = await _httpClient.GetStringAsync(listUrl).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
 
-            // Build the base URI for resolving absolute hrefs
+            // Build the base URI for resolving hrefs
             var baseUri = new Uri(listUrl);
+            var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             var matches = HrefRegex.Matches(html);
             foreach (Match m in matches)
             {
-                string href = m.Groups[1].Value;
+                string href = WebUtility.HtmlDecode(m.Groups[1].Value);
 
                 // Skip parent directory links, query strings, directory entries,
                 // fragment-only anchors (rclone serve HTML icons like #file, #zip-folder),
@@ -236,31 +237,17 @@ namespace AndroidSideloader.Utilities
                     href.EndsWith("/"))
                     continue;
 
-                string fileName;
-                string fileUrl;
-
-                if (href.StartsWith("http://") || href.StartsWith("https://"))
+                if (!TryResolveListedFile(baseUri, href, out string fileUrl, out string fileName))
                 {
-                    // Fully qualified URL
-                    fileUrl = href;
-                    fileName = Uri.UnescapeDataString(href.Substring(href.LastIndexOf('/') + 1));
-                }
-                else if (href.StartsWith("/"))
-                {
-                    // Absolute path — resolve against the server origin
-                    var resolved = new Uri(baseUri, href);
-                    fileUrl = resolved.AbsoluteUri;
-                    fileName = Uri.UnescapeDataString(resolved.Segments[resolved.Segments.Length - 1]);
-                }
-                else
-                {
-                    // Relative path (most common)
-                    fileName = Uri.UnescapeDataString(href);
-                    fileUrl = _baseUrl + "/" + href;
-                }
-
-                if (string.IsNullOrEmpty(fileName) || fileName == "/")
+                    Logger.Log($"Ignoring unsafe entry in remote listing: {href}", LogLevel.WARNING);
                     continue;
+                }
+
+                if (!seenNames.Add(fileName))
+                {
+                    Logger.Log($"Ignoring duplicate entry in remote listing: {href}", LogLevel.WARNING);
+                    continue;
+                }
 
                 files.Add(new RemoteFileInfo
                 {
@@ -295,6 +282,50 @@ namespace AndroidSideloader.Utilities
         }
 
         /// <summary>
+        /// Resolves a listing href against the listing URL. Accepts it only if it stays on the
+        /// proxy's origin, names a file directly inside the listed folder (no sub-folders, no
+        /// "..", no query), and its unescaped name is a plain, safe file name.
+        /// </summary>
+        private static bool TryResolveListedFile(Uri listUri, string href, out string fileUrl, out string fileName)
+        {
+            fileUrl = null;
+            fileName = null;
+
+            if (!Uri.TryCreate(listUri, href, out Uri resolved))
+                return false;
+
+            if (!string.Equals(resolved.Scheme, listUri.Scheme, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(resolved.Host, listUri.Host, StringComparison.OrdinalIgnoreCase) ||
+                resolved.Port != listUri.Port ||
+                !string.IsNullOrEmpty(resolved.Query) ||
+                !string.IsNullOrEmpty(resolved.UserInfo))
+                return false;
+
+            string[] listSegments = listUri.Segments;
+            string[] segments = resolved.Segments;
+            if (segments.Length != listSegments.Length + 1)
+                return false;
+            for (int i = 0; i < listSegments.Length; i++)
+            {
+                if (!string.Equals(segments[i], listSegments[i], StringComparison.Ordinal))
+                    return false;
+            }
+
+            string name = Uri.UnescapeDataString(segments[segments.Length - 1]);
+            if (!SafePaths.IsSafeName(name))
+                return false;
+
+            fileUrl = resolved.GetLeftPart(UriPartial.Path);
+            fileName = name;
+            return true;
+        }
+
+        private string LocalPathFor(RemoteFileInfo file)
+        {
+            return SafePaths.CombineUnder(_destinationDir, file.Name);
+        }
+
+        /// <summary>
         /// Downloads all remote files to the destination directory with byte-level resume support.
         /// Returns a ProcessOutput compatible with the existing error-handling pipeline.
         /// </summary>
@@ -322,7 +353,7 @@ namespace AndroidSideloader.Utilities
                 // Calculate already-downloaded bytes for resume
                 foreach (var file in files)
                 {
-                    string destPath = Path.Combine(_destinationDir, file.Name);
+                    string destPath = LocalPathFor(file);
                     if (File.Exists(destPath))
                     {
                         long existingSize = new FileInfo(destPath).Length;
@@ -343,7 +374,7 @@ namespace AndroidSideloader.Utilities
                 _completedFiles = 0;
                 foreach (var file in files)
                 {
-                    string destPath = Path.Combine(_destinationDir, file.Name);
+                    string destPath = LocalPathFor(file);
                     if (File.Exists(destPath) && file.Size > 0 && new FileInfo(destPath).Length >= file.Size)
                         _completedFiles++;
                 }
@@ -397,7 +428,7 @@ namespace AndroidSideloader.Utilities
                 foreach (var file in files)
                 {
                     ct.ThrowIfCancellationRequested();
-                    string destPath = Path.Combine(_destinationDir, file.Name);
+                    string destPath = LocalPathFor(file);
                     if (File.Exists(destPath) && file.Size > 0 && new FileInfo(destPath).Length >= file.Size)
                         continue;
                     tasks.Add(DownloadFileParallelAsync(file, semaphore, bytesCallback, ct));
@@ -503,7 +534,7 @@ namespace AndroidSideloader.Utilities
             Action<long> bytesCallback,
             CancellationToken ct)
         {
-            string destPath = Path.Combine(_destinationDir, file.Name);
+            string destPath = LocalPathFor(file);
 
             for (int attempt = 0; attempt <= MaxRetries; attempt++)
             {
