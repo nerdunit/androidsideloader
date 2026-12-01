@@ -148,6 +148,18 @@ namespace AndroidSideloader
             return false;
         }
 
+        // True if packageName is exactly one of the installed packages from the last list (not a substring of one).
+        public static bool IsPackageInstalled(string packageName)
+        {
+            if (string.IsNullOrEmpty(packageName) || string.IsNullOrEmpty(settings.InstalledApps))
+            {
+                return false;
+            }
+            return settings.InstalledApps
+                .Split(new[] { '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries)
+                .Any(p => string.Equals(p.Trim(), packageName, StringComparison.Ordinal));
+        }
+
         // The folder part of a device path ("/sdcard/a/b.txt" -> "/sdcard/a").
         private static string RemoteParent(string remotePath)
         {
@@ -473,8 +485,7 @@ namespace AndroidSideloader
                 // For insufficient storage, offer reinstall if it's an upgrade
                 // As uninstalling old version frees space for the new one
                 bool isStorageIssue = ex.Message.Contains("INSUFFICIENT_STORAGE");
-                bool isUpgrade = !string.IsNullOrEmpty(packagename) &&
-                                 settings.InstalledApps.Contains(packagename);
+                bool isUpgrade = IsPackageInstalled(packagename);
 
                 if (isStorageIssue && isUpgrade)
                 {
@@ -537,13 +548,13 @@ namespace AndroidSideloader
                             packageManager.InstallPackage(path, reinstallProgress);
 
                             statusCallback?.Invoke("Restoring save data...");
-                            string directoryToDelete = Path.Combine(Environment.CurrentDirectory, packagename);
-                            if (!string.IsNullOrEmpty(packagename) && Directory.Exists(directoryToDelete))
+                            string directoryToDelete = SafePaths.CombineUnder(Environment.CurrentDirectory, packagename);
+                            if (Directory.Exists(directoryToDelete))
                             {
                                 _ = PushDirectory(directoryToDelete, $"/sdcard/Android/data/{packagename}");
                             }
 
-                            if (Directory.Exists(directoryToDelete) && directoryToDelete != Environment.CurrentDirectory)
+                            if (Directory.Exists(directoryToDelete))
                             {
                                 FileSystemUtilities.TryDeleteDirectory(directoryToDelete);
                             }

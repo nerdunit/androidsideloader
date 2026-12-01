@@ -414,21 +414,23 @@ namespace AndroidSideloader
                 File.Delete($"{settings.ADBFolder}\\base.apk");
             }
 
-            if (File.Exists($"{settings.MainDir}\\{packageName}\\{packageName}.apk"))
+            string packageDir = SafePaths.CombineUnder(settings.MainDir, packageName);
+            string packageApk = Path.Combine(packageDir, packageName + ".apk");
+            if (File.Exists(packageApk))
             {
-                File.Delete($"{settings.MainDir}\\{packageName}\\{packageName}.apk");
+                File.Delete(packageApk);
             }
 
             output += ADB.RunAdbArgs(new[] { "pull", apkPath }); //pull apk
 
-            if (Directory.Exists($"{settings.MainDir}\\{packageName}"))
+            if (Directory.Exists(packageDir))
             {
-                FileSystemUtilities.TryDeleteDirectory($"{settings.MainDir}\\{packageName}");
+                FileSystemUtilities.TryDeleteDirectory(packageDir);
             }
 
-            _ = Directory.CreateDirectory($"{settings.MainDir}\\{packageName}");
+            _ = Directory.CreateDirectory(packageDir);
 
-            File.Move($"{settings.ADBFolder}\\base.apk", $"{settings.MainDir}\\{packageName}\\{packageName}.apk");
+            File.Move($"{settings.ADBFolder}\\base.apk", packageApk);
             return output;
         }
 
