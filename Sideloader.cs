@@ -25,7 +25,7 @@ namespace AndroidSideloader
             foreach (string userJson in UsernameForm.userJsons)
             {
                 UsernameForm.createUserJsonByName(Utilities.GeneralUtilities.randomString(16), userJson);
-                _ = ADB.RunAdbCommandToString("push \"" + Environment.CurrentDirectory + $"\\{userJson}\" " + " /sdcard/");
+                _ = ADB.PushFile(Path.Combine(Environment.CurrentDirectory, userJson), "/sdcard/" + userJson);
                 File.Delete(userJson);
             }
         }
@@ -79,7 +79,9 @@ namespace AndroidSideloader
                 string display = "adb " + ProcessArgs.Join(args);
                 Program.form.changeTitle($"Running {display}");
                 _ = Logger.Log($"Running command: {display} from file: {path}");
-                output += ADB.RunAdbArgs(args, currfolder);
+                output += string.Equals(args[0], "push", StringComparison.OrdinalIgnoreCase)
+                    ? RunInstallPush(args, currfolder)
+                    : ADB.RunAdbArgs(args, currfolder);
                 if (output.Error.Contains("mkdir"))
                 {
                     output.Error = "";
@@ -91,6 +93,46 @@ namespace AndroidSideloader
                 }
             }
             output.Output += "Custom install successful!";
+            return output;
+        }
+
+        // Runs an install.txt "push LOCAL... REMOTE" through the push helpers, so the target folder is
+        // created first and folders are copied file by file. Options such as --sync are ignored.
+        private static ProcessOutput RunInstallPush(List<string> args, string folder)
+        {
+            List<string> positional = args.Skip(1).Where(a => !a.StartsWith("-")).ToList();
+            if (positional.Count < 2)
+            {
+                return new ProcessOutput("", "push needs a local path and a device path.\n");
+            }
+
+            string remote = positional[positional.Count - 1];
+            List<string> locals = positional.Take(positional.Count - 1).ToList();
+            // Several sources, or a trailing slash, mean REMOTE is the folder they go into
+            bool remoteIsFolder = remote.EndsWith("/") || locals.Count > 1;
+
+            ProcessOutput output = new ProcessOutput();
+            foreach (string local in locals)
+            {
+                // Already checked to be inside the install folder by TryParseInstallFile
+                string localPath = SafePaths.CombineUnder(folder, local);
+                string name = Path.GetFileName(localPath.TrimEnd('\\', '/'));
+
+                if (File.Exists(localPath))
+                {
+                    output += ADB.PushFile(localPath, remoteIsFolder ? remote.TrimEnd('/') + "/" + name : remote);
+                }
+                else if (Directory.Exists(localPath))
+                {
+                    // Like adb: into REMOTE/<name> when REMOTE is (or already exists as) a folder, else as REMOTE
+                    bool into = remoteIsFolder || ADB.RemoteDirectoryExists(remote);
+                    output += ADB.PushDirectory(localPath, into ? remote.TrimEnd('/') + "/" + name : remote);
+                }
+                else
+                {
+                    output += new ProcessOutput("", $"{local} not found, nothing pushed.\n");
+                }
+            }
             return output;
         }
 

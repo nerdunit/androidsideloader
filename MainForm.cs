@@ -1600,7 +1600,7 @@ namespace AndroidSideloader
                         string sourcePath = Path.Combine(selectedFolder, gameFolder);
                         string targetPath = $"/sdcard/Android/data/{gameFolder}";
 
-                        var pushOutput = ADB.RunAdbCommandToString($"push \"{sourcePath}\" \"{targetPath}\"", suppressLogging: true);
+                        var pushOutput = ADB.PushDirectory(sourcePath, targetPath, suppressLogging: true);
 
                         if (string.IsNullOrEmpty(pushOutput.Error))
                         {
@@ -2045,6 +2045,9 @@ namespace AndroidSideloader
                     string extension = Path.GetExtension(data);
                     string[] files = Directory.GetFiles(data);
 
+                    // OBB folders already copied after an APK install, so the subfolder loop below skips them
+                    HashSet<string> copiedFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
                     foreach (string file2 in files)
                     {
                         if (File.Exists(file2))
@@ -2140,6 +2143,7 @@ namespace AndroidSideloader
                                             obbStatusBase = status ?? string.Empty;
                                         }),
                                         cmdout);
+                                    _ = copiedFolders.Add(Path.GetFullPath($"{pathname}\\{cmdout}"));
 
                                     // Reset after OBB copy
                                     progressBar.StatusText = "";
@@ -2158,8 +2162,9 @@ namespace AndroidSideloader
                                 Thread t2 = new Thread(() =>
 
                                 {
-                                    _ = Zip.ExtractFlat(file2, $"{zippath}\\{datazip}");
-                                    output += ADB.RunAdbCommandToString($"push \"{zippath}\\{datazip}\" \"/sdcard/ModData/com.beatgames.beatsaber/Mods/SongLoader/CustomLevels/\"");
+                                    string songDir = $"{zippath}\\{datazip}";
+                                    _ = Zip.ExtractFlat(file2, songDir);
+                                    output += ADB.PushDirectory(songDir, BmbfSongFolder + Path.GetFileName(songDir.TrimEnd('\\')));
                                 })
                                 {
                                     IsBackground = true
@@ -2179,6 +2184,11 @@ namespace AndroidSideloader
                     foreach (string folder in folders)
                     {
                         string folderName = Path.GetFileName(folder);
+                        if (copiedFolders.Contains(Path.GetFullPath(folder)))
+                        {
+                            _ = Logger.Log($"Skipping {folderName}: already copied with its APK");
+                            continue;
+                        }
                         _ = Logger.Log($"Copying {folder} to device");
                         changeTitle($"Copying {folderName} to device...");
 
@@ -2414,8 +2424,9 @@ namespace AndroidSideloader
                         Thread t1 = new Thread(() =>
 
                         {
-                            _ = Zip.ExtractFlat(data, $"{zippath}\\{datazip}");
-                            output += ADB.RunAdbCommandToString($"push \"{zippath}\\{datazip}\" \"/sdcard/ModData/com.beatgames.beatsaber/Mods/SongLoader/CustomLevels/\"");
+                            string songDir = $"{zippath}\\{datazip}";
+                            _ = Zip.ExtractFlat(data, songDir);
+                            output += ADB.PushDirectory(songDir, BmbfSongFolder + Path.GetFileName(songDir.TrimEnd('\\')));
                         })
                         {
                             IsBackground = true
@@ -5061,6 +5072,7 @@ namespace AndroidSideloader
         }
 
         private const string OBBFolderPath = "/sdcard/Android/obb/";
+        private const string BmbfSongFolder = "/sdcard/ModData/com.beatgames.beatsaber/Mods/SongLoader/CustomLevels/";
 
         // Logic to compare OBB folders.
         private async Task<bool> compareOBBSizes(string packageName, string gameName, ProcessOutput output)
@@ -5136,12 +5148,9 @@ namespace AndroidSideloader
                 return false;
             }
 
-            await Task.Run(() =>
-            {
-                changeTitle($"Copying {packageName} OBB to device...");
-                output += ADB.RunAdbCommandToString($"push \"{obbFolderPath}\" \"{OBBFolderPath}\"");
-                changeTitle("");
-            });
+            changeTitle($"Copying {packageName} OBB to device...");
+            output += await Task.Run(() => ADB.CopyOBBWithProgressAsync(obbFolderPath, gameName: packageName));
+            changeTitle("");
 
             return await compareOBBSizes(packageName, gameName, output);
         }
@@ -5229,10 +5238,13 @@ namespace AndroidSideloader
                     _ = Sideloader.UninstallGame(CurrPCKG);
                     changeTitle("Reinstalling game");
                     _ = ADB.RunAdbCommandToString($"install -g \"{CurrAPK}\"");
-                    _ = ADB.RunAdbCommandToString($"push \"{Environment.CurrentDirectory}\\{CurrPCKG}\" /sdcard/Android/data/");
+                    if (!string.IsNullOrEmpty(CurrPCKG) && Directory.Exists(Path.Combine(Environment.CurrentDirectory, CurrPCKG)))
+                    {
+                        _ = ADB.PushDirectory(Path.Combine(Environment.CurrentDirectory, CurrPCKG), $"/sdcard/Android/data/{CurrPCKG}");
+                    }
 
                     timerticked = false;
-                    if (Directory.Exists(Path.Combine(Environment.CurrentDirectory, CurrPCKG)))
+                    if (!string.IsNullOrEmpty(CurrPCKG) && Directory.Exists(Path.Combine(Environment.CurrentDirectory, CurrPCKG)))
                     {
                         FileSystemUtilities.TryDeleteDirectory(Path.Combine(Environment.CurrentDirectory, CurrPCKG));
                     }

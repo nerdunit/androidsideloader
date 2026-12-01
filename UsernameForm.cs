@@ -60,7 +60,7 @@ namespace AndroidSideloader
             foreach (string jsonFileName in userJsons)
             {
                 createUserJsonByName(username, jsonFileName);
-                _ = ADB.RunAdbCommandToString("push \"" + Environment.CurrentDirectory + $"\\{jsonFileName}\" " + " /sdcard/");
+                _ = ADB.PushFile(Path.Combine(Environment.CurrentDirectory, jsonFileName), "/sdcard/" + jsonFileName);
                 File.Delete(jsonFileName);
             }
 

@@ -120,16 +120,118 @@ namespace AndroidSideloader
         /// </summary>
         public static ProcessOutput RunAdbArgs(IList<string> args, string workingDir = null, bool suppressLogging = false)
         {
-            return RunAdbProcess(ProcessArgs.Join(args), workingDir, suppressLogging);
+            return RunAdbProcess(ProcessArgs.Join(args), workingDir, suppressLogging, out _);
         }
 
         public static ProcessOutput RunAdbCommandToString(string command, bool suppressLogging = false)
         {
-            return RunAdbProcess(command, null, suppressLogging);
+            return RunAdbProcess(command, null, suppressLogging, out _);
         }
 
-        private static ProcessOutput RunAdbProcess(string command, string workingDir, bool suppressLogging)
+        // Quotes a value for the device's sh: single quotes, with ' written as '\''.
+        private static string ShellQuote(string value)
         {
+            return "'" + value.Replace("'", "'\\''") + "'";
+        }
+
+        // The folder part of a device path ("/sdcard/a/b.txt" -> "/sdcard/a").
+        private static string RemoteParent(string remotePath)
+        {
+            string trimmed = remotePath.TrimEnd('/');
+            int slash = trimmed.LastIndexOf('/');
+            return slash > 0 ? trimmed.Substring(0, slash) : "/";
+        }
+
+        // Runs "adb shell mkdir -p <remoteDir>". Returns false if adb or mkdir failed.
+        private static bool MakeRemoteDir(string remoteDir, bool suppressLogging, ref ProcessOutput output)
+        {
+            output += RunAdbProcess(ProcessArgs.Join(new[] { "shell", "mkdir -p " + ShellQuote(remoteDir) }), null, suppressLogging, out int exitCode);
+            if (exitCode != 0)
+            {
+                output += new ProcessOutput("", $"Could not create {remoteDir} on the device.\n");
+                return false;
+            }
+            return true;
+        }
+
+        // True if remotePath is an existing folder on the device.
+        public static bool RemoteDirectoryExists(string remotePath)
+        {
+            ProcessOutput result = RunAdbProcess(ProcessArgs.Join(new[] { "shell", $"[ -d {ShellQuote(remotePath)} ] && echo yes" }), null, true, out _);
+            return result.Output.Trim() == "yes";
+        }
+
+        /// <summary>
+        /// Pushes one file to the device: creates the remote file's folder with mkdir -p first,
+        /// then pushes the file itself. remoteFile is the full path of the file on the device.
+        /// </summary>
+        public static ProcessOutput PushFile(string localFile, string remoteFile, bool suppressLogging = false)
+        {
+            ProcessOutput output = new ProcessOutput();
+            if (!File.Exists(localFile))
+            {
+                return new ProcessOutput("", $"{localFile} not found, nothing pushed.\n");
+            }
+
+            if (!MakeRemoteDir(RemoteParent(remoteFile), suppressLogging, ref output))
+            {
+                return output;
+            }
+
+            output += RunAdbProcess(ProcessArgs.Join(new[] { "push", localFile, remoteFile }), null, suppressLogging, out int exitCode);
+            if (exitCode != 0)
+            {
+                output += new ProcessOutput("", $"Could not push {Path.GetFileName(localFile)} to {remoteFile}.\n");
+            }
+            return output;
+        }
+
+        /// <summary>
+        /// Copies a folder's contents to remoteDir on the device, never pushing the folder whole
+        /// (that fails on the Quest 3). Every remote folder, empty ones included, is created with
+        /// mkdir -p first, then each file is pushed on its own. remoteDir is the folder the
+        /// contents end up in, not its parent. Stops at the first failure.
+        /// </summary>
+        public static ProcessOutput PushDirectory(string localDir, string remoteDir, bool suppressLogging = false)
+        {
+            ProcessOutput output = new ProcessOutput();
+            if (!Directory.Exists(localDir))
+            {
+                return new ProcessOutput("", $"{localDir} not found, nothing pushed.\n");
+            }
+
+            string root = Path.GetFullPath(localDir).TrimEnd('\\', '/');
+            remoteDir = remoteDir.TrimEnd('/');
+
+            Func<string, string> toRemote = local =>
+                remoteDir + "/" + local.Substring(root.Length).TrimStart('\\', '/').Replace('\\', '/');
+
+            List<string> remoteDirs = new List<string> { remoteDir };
+            remoteDirs.AddRange(Directory.GetDirectories(root, "*", SearchOption.AllDirectories).Select(toRemote));
+            foreach (string dir in remoteDirs)
+            {
+                if (!MakeRemoteDir(dir, suppressLogging, ref output))
+                {
+                    return output;
+                }
+            }
+
+            foreach (string file in Directory.GetFiles(root, "*", SearchOption.AllDirectories))
+            {
+                string remoteFile = toRemote(file);
+                output += RunAdbProcess(ProcessArgs.Join(new[] { "push", file, remoteFile }), null, suppressLogging, out int exitCode);
+                if (exitCode != 0)
+                {
+                    output += new ProcessOutput("", $"Could not push {Path.GetFileName(file)} to {remoteFile}; stopped copying {Path.GetFileName(root)}.\n");
+                    return output;
+                }
+            }
+            return output;
+        }
+
+        private static ProcessOutput RunAdbProcess(string command, string workingDir, bool suppressLogging, out int exitCode)
+        {
+            exitCode = -1;
             if (!File.Exists(adbFilePath))
             {
                 return new ProcessOutput("", "adb.exe not found");
@@ -194,6 +296,7 @@ namespace AndroidSideloader
                             // Process exited within timeout, safe to read output
                             output = outputTask.Result;
                             error = errorTask.Result;
+                            exitCode = adb.ExitCode;
                         }
                     }
                     else
@@ -201,6 +304,8 @@ namespace AndroidSideloader
                         // For non-connect commands, read output normally
                         output = adb.StandardOutput.ReadToEnd();
                         error = adb.StandardError.ReadToEnd();
+                        adb.WaitForExit();
+                        exitCode = adb.ExitCode;
                     }
                 }
                 catch (Exception ex)
@@ -413,9 +518,12 @@ namespace AndroidSideloader
                             packageManager.InstallPackage(path, reinstallProgress);
 
                             statusCallback?.Invoke("Restoring save data...");
-                            _ = RunAdbCommandToString($"push \"{Environment.CurrentDirectory}\\{packagename}\" /sdcard/Android/data/");
-
                             string directoryToDelete = Path.Combine(Environment.CurrentDirectory, packagename);
+                            if (!string.IsNullOrEmpty(packagename) && Directory.Exists(directoryToDelete))
+                            {
+                                _ = PushDirectory(directoryToDelete, $"/sdcard/Android/data/{packagename}");
+                            }
+
                             if (Directory.Exists(directoryToDelete) && directoryToDelete != Environment.CurrentDirectory)
                             {
                                 FileSystemUtilities.TryDeleteDirectory(directoryToDelete);
