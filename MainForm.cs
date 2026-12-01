@@ -1642,17 +1642,68 @@ namespace AndroidSideloader
         private string listApps()
         {
             ADB.DeviceID = GetDeviceID();
-            return ADB.RunAdbCommandToString("shell pm list packages -3").Output;
+            return ADB.RunAdbCommandToString("shell pm list packages --show-versioncode -3").Output;
+        }
+
+        // Version codes of installed third-party packages, from the last listAppsBtn() call.
+        // Null when the device's pm didn't report version codes (initListView then falls back to dumpsys).
+        private static volatile Dictionary<string, ulong> installedVersionCodes;
+
+        // Parses "package:<name> versionCode:<n>" lines (or plain "package:<name>" lines from older pm).
+        // Names that aren't valid package names are dropped. versions is null if no line carried a version code.
+        internal static string[] ParsePmPackageList(string output, out Dictionary<string, ulong> versions)
+        {
+            var packages = new List<string>();
+            var parsed = new Dictionary<string, ulong>(StringComparer.OrdinalIgnoreCase);
+            bool sawVersionCode = false;
+
+            foreach (string rawLine in (output ?? "").Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string line = rawLine.Trim();
+                if (line.StartsWith("package:", StringComparison.Ordinal))
+                {
+                    line = line.Substring(8);
+                }
+
+                string name = line;
+                int vcIdx = line.IndexOf(" versionCode:", StringComparison.Ordinal);
+                if (vcIdx >= 0)
+                {
+                    sawVersionCode = true;
+                    name = line.Substring(0, vcIdx).Trim();
+                    string digits = line.Substring(vcIdx + 13).Trim();
+                    if (ulong.TryParse(digits, out ulong code) && SafePaths.IsValidPackageName(name))
+                    {
+                        parsed[name] = code;
+                    }
+                }
+
+                if (!SafePaths.IsValidPackageName(name))
+                {
+                    if (name.Length > 0)
+                    {
+                        _ = Logger.Log($"Ignoring invalid package name from pm: '{name}'", LogLevel.WARNING);
+                    }
+                    continue;
+                }
+                packages.Add(name);
+            }
+
+            versions = sawVersionCode ? parsed : null;
+            return packages.ToArray();
         }
 
         public void listAppsBtn()
         {
             m_combo.Invoke(() => { m_combo.Items.Clear(); });
 
-            string[] packages = listApps()
-                .Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries)
-                .Select(p => p.StartsWith("package:") ? p.Substring(8).Trim() : p.Trim())
-                .ToArray();
+            string[] packages = ParsePmPackageList(listApps(), out Dictionary<string, ulong> versions);
+            if (versions == null && packages.Length == 0)
+            {
+                // No device or no third-party apps: nothing to look up
+                versions = new Dictionary<string, ulong>(StringComparer.OrdinalIgnoreCase);
+            }
+            installedVersionCodes = versions;
 
             // Save the full string for settings
             settings.InstalledApps = string.Join("\n", packages);
@@ -2613,12 +2664,25 @@ namespace AndroidSideloader
                 progressBar.IsIndeterminate = true;
                 progressBar.OperationType = "Loading";
 
-                // Use full dumpsys to get all version codes at once
                 Dictionary<string, ulong> installedVersions = new Dictionary<string, ulong>(packageList.Length, StringComparer.OrdinalIgnoreCase);
 
-                await Task.Run(() =>
+                // Version codes from listAppsBtn's single "pm list packages --show-versioncode -3" call
+                Dictionary<string, ulong> pmVersions = installedVersionCodes;
+                if (pmVersions != null)
                 {
-                    Logger.Log("Fetching version codes via full dumpsys...");
+                    foreach (string pkg in packageList)
+                    {
+                        if (pmVersions.TryGetValue(pkg, out ulong v))
+                        {
+                            installedVersions[pkg] = v;
+                        }
+                    }
+                    Logger.Log($"Using {installedVersions.Count} version codes from pm list packages");
+                }
+                // Older pm without --show-versioncode: fall back to parsing the full dumpsys once
+                else await Task.Run(() =>
+                {
+                    Logger.Log("pm did not report version codes; fetching them via full dumpsys...");
                     var versionSw = Stopwatch.StartNew();
 
                     try
