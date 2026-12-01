@@ -1,0 +1,11 @@
+aapt-arm64: Android aapt for aarch64, run on the headset to read app labels without pulling the APK.
+
+Source:   https://github.com/lzhiyong/android-sdk-tools/releases/tag/35.0.2
+Asset:    android-sdk-tools-static-aarch64.zip -> build-tools/aapt
+Asset SHA-256: db1cea2c4454d5f9c5a802646b2d1cf560b4ee7badbe23e51ab8e1881bb50fc2
+Licence:  Apache-2.0 (Android Open Source Project; build scripts by lzhiyong)
+Binary:   ELF 64-bit LSB executable, ARM aarch64, statically linked, for Android 30, NDK r27b
+SHA-256:  9c55e243083139943ecb67909559cbd66d293d55f62069b2dc045e15620b213a
+
+Rookie downloads this file from the repo at runtime (GetDependencies.EnsureDeviceAapt) and checks it
+against the hash pinned in Utilities\Integrity.cs. Update both together.

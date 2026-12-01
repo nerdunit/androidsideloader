@@ -35,6 +35,11 @@ namespace AndroidSideloader.Utilities
             // rclone 1.76.0 (https://downloads.rclone.org/v1.76.0/SHA256SUMS); also used for the dep\ fallback
             { "rclone-v1.76.0-windows-amd64.zip", "8b4fd2737ade4e70c057ef4a49deb7cffe94b0fb9d7587c189d149823f21a1dc" },
             { "rclone-v1.76.0-windows-386.zip",   "b9c8d062ff61e2addfc31c1981219d90f99e0012cba45b649f728082ad810d5c" },
+
+            // aapt for aarch64 Android, run on the headset (dep\aapt-arm64; details in dep\aapt-arm64.txt).
+            // build-tools/aapt from https://github.com/lzhiyong/android-sdk-tools/releases/tag/35.0.2
+            // (android-sdk-tools-static-aarch64.zip), Apache-2.0. Static ELF, Android 30, NDK r27b.
+            { "aapt-arm64", "9c55e243083139943ecb67909559cbd66d293d55f62069b2dc045e15620b213a" },
         };
 
         public static string GetPinnedSha256(string remoteFileName)

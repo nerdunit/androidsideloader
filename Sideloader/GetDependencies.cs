@@ -174,6 +174,43 @@ namespace AndroidSideloader
             }
         }
 
+        private static readonly object DeviceAaptLock = new object();
+
+        // Returns the local path of the arm64 aapt that runs on the headset, downloading it on first use.
+        // Returns null if it can't be had. Not run at startup; blocks on network I/O, so never call on the UI thread.
+        public static string EnsureDeviceAapt()
+        {
+            const string remoteName = "aapt-arm64";
+            string localPath = Path.Combine(Environment.CurrentDirectory, "platform-tools", remoteName);
+
+            lock (DeviceAaptLock)
+            {
+                try
+                {
+                    if (File.Exists(localPath))
+                    {
+                        if (Integrity.VerifySha256(localPath, Integrity.GetPinnedSha256(remoteName)))
+                        {
+                            return localPath;
+                        }
+                        _ = Logger.Log($"'{remoteName}' does not match its pinned hash; downloading it again", LogLevel.WARNING);
+                        File.Delete(localPath);
+                    }
+
+                    _ = Directory.CreateDirectory(Path.GetDirectoryName(localPath));
+                    _ = Logger.Log($"Missing '{remoteName}'. Attempting to download from github");
+                    DownloadVerified($"https://github.com/{MainForm.repo}/raw/{MainForm.repo_branch}/dep/{remoteName}", localPath, remoteName);
+                    _ = Logger.Log($"'{remoteName}' download successful");
+                    return localPath;
+                }
+                catch (Exception ex)
+                {
+                    _ = Logger.Log($"Unable to get '{remoteName}': {ex.Message}", LogLevel.WARNING);
+                    return null;
+                }
+            }
+        }
+
         // Creates an empty, uniquely named staging folder under %TEMP% for extracting downloads
         private static string CreateStagingDirectory(string purpose)
         {
