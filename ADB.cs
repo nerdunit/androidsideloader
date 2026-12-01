@@ -5,6 +5,7 @@ using AdvancedSharpAdbClient.Receivers;
 using AndroidSideloader.Utilities;
 using JR.Utils.GUI.Forms;
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -72,14 +73,67 @@ namespace AndroidSideloader
             return _currentDevice;
         }
 
+        /// <summary>
+        /// Parses a command line such as <c>adb shell pm list packages</c> into adb arguments.
+        /// The first token must be exactly "adb" and is removed.
+        /// Shell operators such as | and &amp; are kept: the arguments go straight to adb.exe, never
+        /// through cmd.exe, so they only take effect in the device shell for "adb shell".
+        /// </summary>
+        public static bool ParseAdbCommandLine(string line, out List<string> args, out string error)
+        {
+            args = null;
+            error = null;
+
+            if (string.IsNullOrWhiteSpace(line))
+            {
+                error = "The command is empty.";
+                return false;
+            }
+
+            if (line.Any(c => c != '\t' && char.IsControl(c)))
+            {
+                error = "The command contains control characters.";
+                return false;
+            }
+
+            List<string> tokens = ProcessArgs.Split(line.Trim());
+            if (tokens.Count == 0 || !string.Equals(tokens[0], "adb", StringComparison.OrdinalIgnoreCase))
+            {
+                error = "Start your command with \"adb\" (e.g. adb shell pm list packages).";
+                return false;
+            }
+
+            tokens.RemoveAt(0);
+            if (tokens.Count == 0)
+            {
+                error = "No adb command was given after \"adb\".";
+                return false;
+            }
+
+            args = tokens;
+            return true;
+        }
+
+        /// <summary>
+        /// Runs adb.exe directly with the given arguments, each quoted separately.
+        /// Adds -s for the selected device.
+        /// </summary>
+        public static ProcessOutput RunAdbArgs(IList<string> args, string workingDir = null, bool suppressLogging = false)
+        {
+            return RunAdbProcess(ProcessArgs.Join(args), workingDir, suppressLogging);
+        }
+
         public static ProcessOutput RunAdbCommandToString(string command, bool suppressLogging = false)
+        {
+            return RunAdbProcess(command, null, suppressLogging);
+        }
+
+        private static ProcessOutput RunAdbProcess(string command, string workingDir, bool suppressLogging)
         {
             if (!File.Exists(adbFilePath))
             {
                 return new ProcessOutput("", "adb.exe not found");
             }
-
-            command = command.Replace("adb", "");
 
             settings.ADBFolder = adbFolderPath;
             settings.ADBPath = adbFilePath;
@@ -87,7 +141,7 @@ namespace AndroidSideloader
 
             if (DeviceID.Length > 1)
             {
-                command = $" -s {DeviceID} {command}";
+                command = $"-s {ProcessArgs.Quote(DeviceID)} {command}";
             }
 
             if (!suppressLogging && !command.Contains("dumpsys") && !command.Contains("shell pm list packages") && !command.Contains("KEYCODE_WAKEUP"))
@@ -111,7 +165,7 @@ namespace AndroidSideloader
                 adb.StartInfo.RedirectStandardOutput = true;
                 adb.StartInfo.CreateNoWindow = true;
                 adb.StartInfo.UseShellExecute = false;
-                adb.StartInfo.WorkingDirectory = adbFolderPath;
+                adb.StartInfo.WorkingDirectory = string.IsNullOrEmpty(workingDir) ? adbFolderPath : workingDir;
                 _ = adb.Start();
 
                 string output = "";
@@ -505,62 +559,6 @@ namespace AndroidSideloader
             {
                 Logger.Log($"CopyOBBWithProgressAsync error: {ex.Message}", LogLevel.ERROR);
                 return new ProcessOutput("", $"{gameName}: OBB transfer: Failed: {ex.Message}\n");
-            }
-        }
-
-        public static ProcessOutput RunAdbCommandToStringWOADB(string result, string path)
-        {
-            string command = result;
-            string logcmd = command;
-            if (logcmd.Contains(Environment.CurrentDirectory))
-            {
-                logcmd = logcmd.Replace($"{Environment.CurrentDirectory}", $"CurrentDirectory");
-            }
-
-            _ = Logger.Log($"Running command: {logcmd}");
-
-            using (var adb = new Process())
-            {
-                adb.StartInfo.FileName = "cmd.exe";
-                adb.StartInfo.RedirectStandardError = true;
-                adb.StartInfo.RedirectStandardInput = true;
-                adb.StartInfo.RedirectStandardOutput = true;
-                adb.StartInfo.CreateNoWindow = true;
-                adb.StartInfo.UseShellExecute = false;
-                adb.StartInfo.WorkingDirectory = Path.GetDirectoryName(path);
-                _ = adb.Start();
-                adb.StandardInput.WriteLine(command);
-                adb.StandardInput.Flush();
-                adb.StandardInput.Close();
-
-                string output = "";
-                string error = "";
-
-                try
-                {
-                    output += adb.StandardOutput.ReadToEnd();
-                    error += adb.StandardError.ReadToEnd();
-                }
-                catch { }
-
-                if (command.Contains("connect"))
-                {
-                    bool graceful = adb.WaitForExit(3000);
-                    if (!graceful)
-                    {
-                        adb.Kill();
-                        adb.WaitForExit();
-                    }
-                }
-
-                if (error.Contains("ADB_VENDOR_KEYS") && !settings.AdbDebugWarned)
-                {
-                    ADBDebugWarning();
-                }
-
-                _ = Logger.Log(output);
-                _ = Logger.Log(error, LogLevel.ERROR);
-                return new ProcessOutput(output, error);
             }
         }
 

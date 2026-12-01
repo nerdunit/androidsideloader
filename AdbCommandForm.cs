@@ -62,7 +62,7 @@ namespace AndroidSideloader
             this.lblHint.Name = "lblHint";
             this.lblHint.Size = new Size(200, 13);
             this.lblHint.TabIndex = 2;
-            this.lblHint.Text = "Enter command without \"adb\" prefix";
+            this.lblHint.Text = "Start with \"adb\", e.g. adb shell pm list packages";
             // 
             // separator
             // 
@@ -215,11 +215,11 @@ namespace AndroidSideloader
 
             if (isUpdatesDisabled)
             {
-                Command = "shell pm enable com.oculus.updater";
+                Command = "adb shell pm enable com.oculus.updater";
             }
             else
             {
-                Command = "shell pm disable-user --user 0 com.oculus.updater";
+                Command = "adb shell pm disable-user --user 0 com.oculus.updater";
             }
 
             ToggleUpdatesClicked = true;

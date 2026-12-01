@@ -2241,35 +2241,28 @@ namespace AndroidSideloader
                     string extension = Path.GetExtension(data);
                     if (extension == ".apk")
                     {
-                        if (File.Exists($"{dir}\\Install.txt"))
+                        if (File.Exists(path))
                         {
-                            DialogResult dialogResult = FlexibleMessageBox.Show(Program.form, "Special instructions have been found with this file, would you like to run them automatically?", "Special Instructions found!", MessageBoxButtons.OKCancel);
-                            if (dialogResult == DialogResult.Cancel)
+                            // RunADBCommandsFromFile lists the commands and asks before running them
+                            _ = Logger.Log($"Sideloading custom install.txt");
+                            changeTitle("Sideloading custom install.txt.");
+
+                            Thread t1 = new Thread(() =>
+
                             {
-                                return;
-                            }
-                            else
+                                output += Sideloader.RunADBCommandsFromFile(path);
+                            })
                             {
-                                _ = Logger.Log($"Sideloading custom install.txt");
-                                changeTitle("Sideloading custom install.txt automatically.");
+                                IsBackground = true
+                            };
+                            t1.Start();
 
-                                Thread t1 = new Thread(() =>
-
-                                {
-                                    output += Sideloader.RunADBCommandsFromFile(path);
-                                })
-                                {
-                                    IsBackground = true
-                                };
-                                t1.Start();
-
-                                while (t1.IsAlive)
-                                {
-                                    await Task.Delay(100);
-                                }
-
-                                changeTitle("");
+                            while (t1.IsAlive)
+                            {
+                                await Task.Delay(100);
                             }
+
+                            changeTitle("");
                         }
                         else
                         {
@@ -2457,12 +2450,14 @@ namespace AndroidSideloader
                     }
                     else if (extension == ".txt")
                     {
-                        changeTitle("Sideloading custom install.txt automatically.");
+                        changeTitle("Sideloading custom install.txt.");
 
+                        // Run the file that was dropped, not a sibling Install.txt
+                        string droppedTxt = data;
                         Thread t1 = new Thread(() =>
 
                         {
-                            output += Sideloader.RunADBCommandsFromFile(path);
+                            output += Sideloader.RunADBCommandsFromFile(droppedTxt);
                         })
                         {
                             IsBackground = true
@@ -7366,9 +7361,15 @@ function onYouTubeIframeAPIReady() {
                     string command = adbForm.Command;
                     if (!string.IsNullOrWhiteSpace(command))
                     {
-                        string sentCommand = command.Replace("adb", "").Trim();
-                        changeTitle($"Running ADB command: ADB {sentCommand}");
-                        string output = ADB.RunAdbCommandToString(command).Output;
+                        if (!ADB.ParseAdbCommandLine(command, out List<string> adbArgs, out string parseError))
+                        {
+                            _ = JR.Utils.GUI.Forms.FlexibleMessageBox.Show(this, parseError, "ADB command not run");
+                            return;
+                        }
+
+                        string sentCommand = ProcessArgs.Join(adbArgs);
+                        changeTitle($"Running ADB command: adb {sentCommand}");
+                        string output = ADB.RunAdbArgs(adbArgs).Output;
 
                         if (adbForm.ToggleUpdatesClicked)
                         {
@@ -7380,7 +7381,7 @@ function onYouTubeIframeAPIReady() {
                         else
                         {
                             _ = JR.Utils.GUI.Forms.FlexibleMessageBox.Show(this,
-                                $"Ran ADB command: ADB {sentCommand}\r\nOutput:\r\n{output}");
+                                $"Ran ADB command: adb {sentCommand}\r\nOutput:\r\n{output}");
                         }
 
                         changeTitle("");

@@ -1,12 +1,13 @@
 ﻿using AndroidSideloader.Utilities;
 using JR.Utils.GUI.Forms;
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Management;
 using System.Net;
-using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -45,44 +46,150 @@ namespace AndroidSideloader
             return ADB.RunAdbCommandToString($"shell rm -f \"{path}\"");
         }
 
+        // adb subcommands an install.txt may use
+        private static readonly HashSet<string> InstallTxtSubcommands = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "install", "install-multiple", "push", "pull", "shell", "uninstall"
+        };
+
         //For games that require manual install, like having another folder that isnt an obb
         public static ProcessOutput RunADBCommandsFromFile(string path)
         {
-            ProcessOutput output = new ProcessOutput();
-            string[] commands = File.ReadAllLines(path);
-            string currfolder = Path.GetDirectoryName(path);
-            string[] zipz = Directory.GetFiles(currfolder, "*.7z", SearchOption.AllDirectories);
-            foreach (string zip in zipz)
-            {
-                Utilities.Zip.ExtractFile($"{zip}", currfolder);
-            }
-            foreach (string cmd in commands)
-            {
-                if (cmd.StartsWith("adb"))
-                {
-                    string replacement = "";
-                    string pattern = "adb";
-                    replacement = ADB.DeviceID.Length > 1
-                        ? $"{settings.ADBPath} -s {ADB.DeviceID}"
-                        : $"{settings.ADBPath}";
-                    Regex rgx = new Regex(pattern);
-                    string result = rgx.Replace(cmd, replacement);
-                    Program.form.changeTitle($"Running {result}");
-                    _ = Logger.Log($"Logging command: {result} from file: {path}");
-                    output += ADB.RunAdbCommandToStringWOADB(result, path);
-                    if (output.Error.Contains("mkdir"))
-                    {
-                        output.Error = "";
-                    }
+            string currfolder = Path.GetDirectoryName(Path.GetFullPath(path));
 
-                    if (output.Output.Contains("reserved"))
-                    {
-                        output.Output = "";
-                    }
+            if (!TryParseInstallFile(path, currfolder, out List<List<string>> commands, out string parseError))
+            {
+                _ = Logger.Log($"Refusing to run {path}: {parseError}", LogLevel.ERROR);
+                return new ProcessOutput("", $"{Path.GetFileName(path)} was not run: {parseError}\n");
+            }
+
+            if (!ConfirmInstallCommands(path, commands))
+            {
+                _ = Logger.Log($"User declined to run {path}");
+                return new ProcessOutput("", $"{Path.GetFileName(path)} was not run (cancelled).\n");
+            }
+
+            ProcessOutput output = new ProcessOutput();
+            foreach (string zip in Directory.GetFiles(currfolder, "*.7z", SearchOption.TopDirectoryOnly))
+            {
+                Utilities.Zip.ExtractFile(zip, currfolder);
+            }
+            foreach (List<string> args in commands)
+            {
+                string display = "adb " + ProcessArgs.Join(args);
+                Program.form.changeTitle($"Running {display}");
+                _ = Logger.Log($"Running command: {display} from file: {path}");
+                output += ADB.RunAdbArgs(args, currfolder);
+                if (output.Error.Contains("mkdir"))
+                {
+                    output.Error = "";
+                }
+
+                if (output.Output.Contains("reserved"))
+                {
+                    output.Output = "";
                 }
             }
             output.Output += "Custom install successful!";
             return output;
+        }
+
+        // Parses every adb line of an install.txt. Lines that don't start with "adb" are ignored, as before.
+        // Fails if any adb line is invalid, uses a subcommand outside the allowlist, or names a local
+        // file outside the install.txt folder.
+        private static bool TryParseInstallFile(string path, string folder, out List<List<string>> commands, out string error)
+        {
+            commands = new List<List<string>>();
+            error = null;
+
+            string[] lines;
+            try
+            {
+                lines = File.ReadAllLines(path);
+            }
+            catch (Exception ex)
+            {
+                error = $"could not read the file ({ex.Message})";
+                return false;
+            }
+
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string line = lines[i].Trim();
+                if (!line.StartsWith("adb", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (!ADB.ParseAdbCommandLine(line, out List<string> args, out string lineError))
+                {
+                    error = $"line {i + 1}: {lineError}\n{line}";
+                    return false;
+                }
+
+                if (!InstallTxtSubcommands.Contains(args[0]))
+                {
+                    error = $"line {i + 1}: \"adb {args[0]}\" isn't allowed in an install file.\n{line}";
+                    return false;
+                }
+
+                foreach (string local in GetLocalPathArgs(args))
+                {
+                    try
+                    {
+                        _ = SafePaths.CombineUnder(folder, local);
+                    }
+                    catch (UnsafePathException)
+                    {
+                        error = $"line {i + 1}: \"{local}\" is outside the install folder.\n{line}";
+                        return false;
+                    }
+                }
+
+                commands.Add(args);
+            }
+
+            if (commands.Count == 0)
+            {
+                error = "it contains no adb commands.";
+                return false;
+            }
+            return true;
+        }
+
+        // The arguments of an adb command that name files on this PC.
+        private static IEnumerable<string> GetLocalPathArgs(List<string> args)
+        {
+            List<string> positional = args.Skip(1).Where(a => !a.StartsWith("-")).ToList();
+            switch (args[0].ToLowerInvariant())
+            {
+                case "install":
+                case "install-multiple":
+                    return positional;
+                case "push": // push LOCAL... REMOTE
+                    return positional.Take(Math.Max(0, positional.Count - 1));
+                case "pull": // pull REMOTE... [LOCAL]
+                    return positional.Count >= 2 ? positional.Skip(positional.Count - 1) : Enumerable.Empty<string>();
+                default:
+                    return Enumerable.Empty<string>();
+            }
+        }
+
+        // Lists the parsed commands and asks the user before running anything.
+        private static bool ConfirmInstallCommands(string path, List<List<string>> commands)
+        {
+            string list = string.Join("\n", commands.Select(a => "adb " + ProcessArgs.Join(a)));
+            string text = $"{Path.GetFileName(path)} in \"{Path.GetDirectoryName(path)}\" wants to run these commands on your device:\n\n" +
+                          $"{list}\n\n" +
+                          "Only continue if you trust where this file came from. Run them?";
+
+            Func<DialogResult> ask = () => FlexibleMessageBox.Show(Program.form, text, "Run install instructions?",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+
+            DialogResult result = Program.form != null && Program.form.InvokeRequired
+                ? (DialogResult)Program.form.Invoke(ask)
+                : ask();
+            return result == DialogResult.Yes;
         }
 
         //Recursive sideload any apk file
