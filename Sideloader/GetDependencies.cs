@@ -175,6 +175,8 @@ namespace AndroidSideloader
         }
 
         private static readonly object DeviceAaptLock = new object();
+        // Set after a failed download, so it isn't retried (and logged) for every unknown app this session
+        private static bool _deviceAaptDownloadFailed;
 
         // Returns the local path of the arm64 aapt that runs on the headset, downloading it on first use.
         // Returns null if it can't be had. Not run at startup; blocks on network I/O, so never call on the UI thread.
@@ -197,6 +199,11 @@ namespace AndroidSideloader
                         File.Delete(localPath);
                     }
 
+                    if (_deviceAaptDownloadFailed)
+                    {
+                        return null;
+                    }
+
                     _ = Directory.CreateDirectory(Path.GetDirectoryName(localPath));
                     _ = Logger.Log($"Missing '{remoteName}'. Attempting to download from github");
                     DownloadVerified($"https://github.com/{MainForm.repo}/raw/{MainForm.repo_branch}/dep/{remoteName}", localPath, remoteName);
@@ -205,7 +212,8 @@ namespace AndroidSideloader
                 }
                 catch (Exception ex)
                 {
-                    _ = Logger.Log($"Unable to get '{remoteName}': {ex.Message}", LogLevel.WARNING);
+                    _deviceAaptDownloadFailed = true;
+                    _ = Logger.Log($"Unable to get '{remoteName}' (not retrying this session): {ex.Message}", LogLevel.WARNING);
                     return null;
                 }
             }

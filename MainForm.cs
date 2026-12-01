@@ -3258,30 +3258,41 @@ namespace AndroidSideloader
 
                             if (!updatesNotified && !onapplist && newint < 6 && hasUploadConfig)
                             {
-                                changeTitle("Unrecognized App found. Downloading APK to take a closer look. (This may take a minute)");
+                                changeTitle($"Checking unrecognized app {newGamesToUpload}...");
 
                                 either = true;
                                 newapps = true;
-                                Logger.Log($"New app detected: {newGamesToUpload}, starting APK extraction and AAPT process.", LogLevel.INFO);
+                                Logger.Log($"New app detected: {newGamesToUpload}, reading its label.", LogLevel.INFO);
 
-                                string apppath = ADB.RunAdbCommandToString($"shell pm path {newGamesToUpload}").Output;
-                                Logger.Log($"ADB command 'pm path' executed. Path: {apppath}", LogLevel.INFO);
-                                apppath = Utilities.StringUtilities.RemoveEverythingBeforeFirst(apppath, "/");
-                                apppath = Utilities.StringUtilities.RemoveEverythingAfterFirst(apppath, "\r\n");
-
-                                if (File.Exists(baseApkPath))
+                                var labelSw = Stopwatch.StartNew();
+                                string apkLabel = ADB.GetInstalledApkLabel(newGamesToUpload);
+                                if (apkLabel != null)
                                 {
-                                    File.Delete(baseApkPath);
-                                    Logger.Log("Old base.apk file deleted.", LogLevel.INFO);
+                                    Logger.Log($"Read label on the device in {labelSw.ElapsedMilliseconds}ms: {apkLabel}", LogLevel.INFO);
                                 }
+                                else
+                                {
+                                    Logger.Log("Could not read the label on the device; pulling the APK instead.", LogLevel.INFO);
 
-                                Logger.Log($"Pulling APK from path: {apppath}", LogLevel.INFO);
-                                _ = ADB.RunAdbArgs(new[] { "pull", apppath });
+                                    string apppath = ADB.RunAdbCommandToString($"shell pm path {newGamesToUpload}").Output;
+                                    Logger.Log($"ADB command 'pm path' executed. Path: {apppath}", LogLevel.INFO);
+                                    apppath = Utilities.StringUtilities.RemoveEverythingBeforeFirst(apppath, "/");
+                                    apppath = Utilities.StringUtilities.RemoveEverythingAfterFirst(apppath, "\r\n");
 
-                                string apkLabel = GeneralUtilities.GetApkLabel(baseApkPath);
-                                Logger.Log($"AAPT application label: {apkLabel}", LogLevel.INFO);
-                                File.Delete(baseApkPath);
-                                Logger.Log("Base.apk deleted after extracting release name.", LogLevel.INFO);
+                                    if (File.Exists(baseApkPath))
+                                    {
+                                        File.Delete(baseApkPath);
+                                        Logger.Log("Old base.apk file deleted.", LogLevel.INFO);
+                                    }
+
+                                    Logger.Log($"Pulling APK from path: {apppath}", LogLevel.INFO);
+                                    _ = ADB.RunAdbArgs(new[] { "pull", apppath });
+
+                                    apkLabel = GeneralUtilities.GetApkLabel(baseApkPath);
+                                    Logger.Log($"AAPT application label (pulled APK, {labelSw.ElapsedMilliseconds}ms): {apkLabel}", LogLevel.INFO);
+                                    File.Delete(baseApkPath);
+                                    Logger.Log("Base.apk deleted after extracting release name.", LogLevel.INFO);
+                                }
 
                                 // The label comes from the APK: keep it usable as a file name and out of the ';'-separated donor list
                                 string ReleaseName = string.IsNullOrEmpty(apkLabel)
@@ -3295,15 +3306,18 @@ namespace AndroidSideloader
                                 Logger.Log($"Final Release Name: {ReleaseName}", LogLevel.INFO);
 
                                 string GameName = Sideloader.gameNameToSimpleName(RlsName);
-                                Logger.Log($"Fetching version code for app: {newGamesToUpload}", LogLevel.INFO);
-
-                                string InstalledVersionCode;
-                                InstalledVersionCode = ADB.RunAdbCommandToString($"shell \"dumpsys package {newGamesToUpload} | grep versionCode -F\"").Output;
-                                Logger.Log($"Version code command output: {InstalledVersionCode}", LogLevel.INFO);
-                                InstalledVersionCode = Utilities.StringUtilities.RemoveEverythingBeforeFirst(InstalledVersionCode, "versionCode=");
-                                InstalledVersionCode = Utilities.StringUtilities.RemoveEverythingAfterFirst(InstalledVersionCode, " ");
-                                ulong installedVersionInt = ulong.Parse(Utilities.StringUtilities.KeepOnlyNumbers(InstalledVersionCode));
-                                Logger.Log($"Parsed installed version code: {installedVersionInt}", LogLevel.INFO);
+                                // Version from the list load's pm call; the old per-app dumpsys only if it's missing there
+                                Dictionary<string, ulong> pmVersions = installedVersionCodes;
+                                if (pmVersions == null || !pmVersions.TryGetValue(newGamesToUpload, out ulong installedVersionInt))
+                                {
+                                    Logger.Log($"Fetching version code for app: {newGamesToUpload}", LogLevel.INFO);
+                                    string InstalledVersionCode = ADB.RunAdbCommandToString($"shell \"dumpsys package {newGamesToUpload} | grep versionCode -F\"").Output;
+                                    Logger.Log($"Version code command output: {InstalledVersionCode}", LogLevel.INFO);
+                                    InstalledVersionCode = Utilities.StringUtilities.RemoveEverythingBeforeFirst(InstalledVersionCode, "versionCode=");
+                                    InstalledVersionCode = Utilities.StringUtilities.RemoveEverythingAfterFirst(InstalledVersionCode, " ");
+                                    installedVersionInt = ulong.Parse(Utilities.StringUtilities.KeepOnlyNumbers(InstalledVersionCode));
+                                }
+                                Logger.Log($"Installed version code: {installedVersionInt}", LogLevel.INFO);
 
                                 donorApps += ReleaseName + ";" + newGamesToUpload + ";" + installedVersionInt + ";" + "New App" + "\n";
                                 Logger.Log($"Donor app info updated: {ReleaseName}; {newGamesToUpload}; {installedVersionInt}", LogLevel.INFO);

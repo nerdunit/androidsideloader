@@ -160,6 +160,134 @@ namespace AndroidSideloader
                 .Any(p => string.Equals(p.Trim(), packageName, StringComparison.Ordinal));
         }
 
+        private const string DeviceAaptPath = "/data/local/tmp/rookie-aapt";
+        private static readonly object DeviceAaptLock = new object();
+        // Device serials whose copy of rookie-aapt was checked against the pin this session
+        private static readonly HashSet<string> DeviceAaptReady = new HashSet<string>(StringComparer.Ordinal);
+        private static readonly System.Text.RegularExpressions.Regex InstalledApkPathRegex =
+            new System.Text.RegularExpressions.Regex(@"^/data/app/[A-Za-z0-9._=+~/-]+\.apk$");
+
+        /// <summary>
+        /// Reads an installed app's label by running aapt on the headset, so the APK never leaves the device.
+        /// Returns the label, an empty string if aapt ran but the APK has no label, or null if aapt could
+        /// not be run there (the caller then falls back to pulling the APK). Blocks on adb and possibly
+        /// on network I/O; never call it on the UI thread.
+        /// </summary>
+        public static string GetInstalledApkLabel(string packageName)
+        {
+            if (!CheckPackageName(packageName, "read the app label of"))
+            {
+                return null;
+            }
+
+            try
+            {
+                string serial = CurrentSerial();
+                if (serial == null || !EnsureDeviceAapt(serial))
+                {
+                    return null;
+                }
+
+                string apkPath = GetBaseApkPath(packageName);
+                if (apkPath == null)
+                {
+                    _ = Logger.Log($"No usable APK path for {packageName} from pm path", LogLevel.WARNING);
+                    return null;
+                }
+
+                ProcessOutput badging = RunAdbProcess(
+                    ProcessArgs.Join(new[] { "shell", DeviceAaptPath + " dump badging " + ShellQuote(apkPath) }),
+                    null, false, out int exitCode);
+                if (!badging.Output.Contains("package: name="))
+                {
+                    _ = Logger.Log($"aapt on the device gave no badging for {packageName} (exit {exitCode})", LogLevel.WARNING);
+                    // It may have been deleted or replaced since it was checked: check it again next time
+                    lock (DeviceAaptLock)
+                    {
+                        _ = DeviceAaptReady.Remove(serial);
+                    }
+                    return null;
+                }
+                return GeneralUtilities.ParseApkLabel(badging.Output);
+            }
+            catch (Exception ex)
+            {
+                _ = Logger.Log($"Reading the label of {packageName} on the device failed: {ex.Message}", LogLevel.WARNING);
+                return null;
+            }
+        }
+
+        // Serial of the device adb commands go to, or null if there is none.
+        private static string CurrentSerial()
+        {
+            if (DeviceID.Length > 1)
+            {
+                return DeviceID;
+            }
+            string serial = RunAdbProcess("get-serialno", null, true, out int exitCode).Output.Trim();
+            return exitCode == 0 && serial.Length > 0 && serial != "unknown" ? serial : null;
+        }
+
+        // Makes sure the pinned aapt is at DeviceAaptPath on the device and executable. Checked once per serial per session.
+        private static bool EnsureDeviceAapt(string serial)
+        {
+            lock (DeviceAaptLock)
+            {
+                if (DeviceAaptReady.Contains(serial))
+                {
+                    return true;
+                }
+
+                string localAapt = GetDependencies.EnsureDeviceAapt();
+                if (localAapt == null)
+                {
+                    return false;
+                }
+                string pin = Integrity.GetPinnedSha256("aapt-arm64");
+                // A missing file is expected on a fresh device, so don't log sha256sum's complaint as an error
+                string hashCommand = "sha256sum " + ShellQuote(DeviceAaptPath) + " 2>/dev/null";
+
+                string remoteHash = RunAdbProcess(ProcessArgs.Join(new[] { "shell", hashCommand }), null, true, out _).Output;
+                if (!remoteHash.TrimStart().StartsWith(pin + " ", StringComparison.OrdinalIgnoreCase))
+                {
+                    _ = Logger.Log("Copying aapt to the device for reading app labels");
+                    ProcessOutput push = PushFile(localAapt, DeviceAaptPath);
+                    if (push.Error.Contains("Could not"))
+                    {
+                        _ = Logger.Log($"Could not copy aapt to the device: {push.Error.Trim()}", LogLevel.WARNING);
+                        return false;
+                    }
+                }
+
+                _ = RunAdbProcess(ProcessArgs.Join(new[] { "shell", "chmod 755 " + ShellQuote(DeviceAaptPath) }), null, true, out int chmodExit);
+                remoteHash = RunAdbProcess(ProcessArgs.Join(new[] { "shell", hashCommand }), null, true, out _).Output;
+                if (chmodExit != 0 || !remoteHash.TrimStart().StartsWith(pin + " ", StringComparison.OrdinalIgnoreCase))
+                {
+                    _ = Logger.Log("aapt on the device does not match its pinned hash", LogLevel.WARNING);
+                    return false;
+                }
+
+                _ = DeviceAaptReady.Add(serial);
+                return true;
+            }
+        }
+
+        // The installed base.apk of a package from "pm path" (or its only APK), or null if none is usable.
+        private static string GetBaseApkPath(string packageName)
+        {
+            string output = RunAdbProcess(ProcessArgs.Join(new[] { "shell", "pm path " + packageName }), null, false, out _).Output;
+            List<string> paths = output
+                .Split(new[] { '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(l => l.Trim())
+                .Where(l => l.StartsWith("package:", StringComparison.Ordinal))
+                .Select(l => l.Substring("package:".Length))
+                .ToList();
+
+            string path = paths.FirstOrDefault(p => p.EndsWith("/base.apk", StringComparison.Ordinal))
+                ?? (paths.Count == 1 ? paths[0] : null);
+            return path != null && InstalledApkPathRegex.IsMatch(path) && !path.Contains("/../") ? path : null;
+        }
+
         // The folder part of a device path ("/sdcard/a/b.txt" -> "/sdcard/a").
         private static string RemoteParent(string remotePath)
         {

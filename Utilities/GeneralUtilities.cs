@@ -126,7 +126,16 @@ namespace AndroidSideloader.Utilities
         /// </summary>
         public static string GetApkLabel(string apkPath)
         {
-            string badging = GetApkBadging(apkPath);
+            return ParseApkLabel(GetApkBadging(apkPath));
+        }
+
+        /// <summary>
+        /// Display label from "aapt dump badging" output (local or on the device), or an empty string.
+        /// Prefers the default label and falls back to the first localised one.
+        /// </summary>
+        public static string ParseApkLabel(string badging)
+        {
+            badging = badging ?? string.Empty;
             Match m = Regex.Match(badging, @"^application-label:'([^'\r\n]*)'", RegexOptions.Multiline);
             if (!m.Success || string.IsNullOrWhiteSpace(m.Groups[1].Value))
             {
