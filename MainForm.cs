@@ -780,8 +780,8 @@ namespace AndroidSideloader
                 changeTitle("Connecting to device...");
                 if (!string.IsNullOrEmpty(settings.IPAddress))
                 {
-                    string path = Path.Combine(Environment.CurrentDirectory, "platform-tools", "adb.exe");
-                    ProcessOutput wakeywakey = ADB.RunCommandToString($"\"{path}\" shell input keyevent KEYCODE_WAKEUP", path);
+                    // Deliberately no -s: this is how "more than one device" is detected
+                    ProcessOutput wakeywakey = GeneralUtilities.RunProcess(ADB.adbFilePath, "shell input keyevent KEYCODE_WAKEUP", ADB.adbFolderPath);
                     if (wakeywakey.Output.Contains("more than one"))
                     {
                         settings.Wired = true;
@@ -1736,7 +1736,7 @@ namespace AndroidSideloader
                     InstalledVersionCode = Utilities.StringUtilities.RemoveEverythingAfterFirst(InstalledVersionCode, " ");
                     ulong VersionInt = ulong.Parse(Utilities.StringUtilities.KeepOnlyNumbers(InstalledVersionCode));
 
-                    string gameName = $"{GameName} v{VersionInt} {packageName} {HWID.Substring(0, 1)} {deviceCodeName}";
+                    string gameName = SafePaths.ToSafeName($"{GameName} v{VersionInt} {packageName} {HWID.Substring(0, 1)} {deviceCodeName}", packageName);
                     string gameZipName = $"{gameName}.zip";
 
                     // Delete both zip & txt if the files exist, most likely due to a failed upload.
@@ -1787,12 +1787,10 @@ namespace AndroidSideloader
                     File.WriteAllText($"{settings.MainDir}\\{packageName}\\HWID.txt", HWID);
                     File.WriteAllText($"{settings.MainDir}\\{packageName}\\uploadMethod.txt", "manual");
                     changeTitle("Zipping extracted application...");
-                    string cmd = $"7z a -mx1 \"{gameZipName}\" .\\{packageName}\\*";
-                    string path = $"{settings.MainDir}\\7z.exe";
                     progressBar.IsIndeterminate = false;
                     Thread t4 = new Thread(() =>
                     {
-                        _ = ADB.RunCommandToString(cmd, path);
+                        _ = Zip.CreateZip(gameZipName, $".\\{packageName}\\*", settings.MainDir);
                     })
                     {
                         IsBackground = true
@@ -2056,14 +2054,7 @@ namespace AndroidSideloader
                                 string pathname = Path.GetDirectoryName(file2);
                                 string filename = file2.Replace($"{pathname}\\", String.Empty);
 
-                                string cmd = $"\"{aaptPath}\" dump badging \"{file2}\" | findstr -i \"package: name\"";
-
-                                _ = Logger.Log($"Running adb command-{cmd}");
-                                string cmdout = ADB.RunCommandToString(cmd, file2).Output;
-                                cmdout = Utilities.StringUtilities.RemoveEverythingBeforeFirst(cmdout, "=");
-                                cmdout = Utilities.StringUtilities.RemoveEverythingAfterFirst(cmdout, " ");
-                                cmdout = cmdout.Replace("'", String.Empty);
-                                cmdout = cmdout.Replace("=", String.Empty);
+                                string cmdout = GeneralUtilities.GetApkPackageName(file2);
                                 CurrPCKG = cmdout;
                                 CurrAPK = file2;
                                 System.Windows.Forms.Timer t3 = new System.Windows.Forms.Timer
@@ -2116,7 +2107,7 @@ namespace AndroidSideloader
                                 progressBar.StatusText = "";
                                 speedLabel.Text = "";
 
-                                if (Directory.Exists($"{pathname}\\{cmdout}"))
+                                if (!string.IsNullOrEmpty(cmdout) && Directory.Exists($"{pathname}\\{cmdout}"))
                                 {
                                     _ = Logger.Log($"Copying OBB folder to device- {cmdout}");
                                     changeTitle($"Copying OBB folder to device...");
@@ -2164,12 +2155,10 @@ namespace AndroidSideloader
                                 datazip = datazip.Replace(zippath, "");
                                 datazip = Utilities.StringUtilities.RemoveEverythingAfterFirst(datazip, ".");
                                 datazip = datazip.Replace(".", "");
-                                string command2 = $"\"{settings.MainDir}\\7z.exe\" e \"{file2}\" -o\"{zippath}\\{datazip}\\\"";
-
                                 Thread t2 = new Thread(() =>
 
                                 {
-                                    _ = ADB.RunCommandToString(command2, file2);
+                                    _ = Zip.ExtractFlat(file2, $"{zippath}\\{datazip}");
                                     output += ADB.RunAdbCommandToString($"push \"{zippath}\\{datazip}\" \"/sdcard/ModData/com.beatgames.beatsaber/Mods/SongLoader/CustomLevels/\"");
                                 })
                                 {
@@ -2268,13 +2257,7 @@ namespace AndroidSideloader
                         {
                             string pathname = Path.GetDirectoryName(data);
                             string dataname = data.Replace($"{pathname}\\", "");
-                            string cmd = $"\"{aaptPath}\" dump badging \"{data}\" | findstr -i \"package: name\"";
-                            _ = Logger.Log($"Running adb command-{cmd}");
-                            string cmdout = ADB.RunCommandToString(cmd, data).Output;
-                            cmdout = Utilities.StringUtilities.RemoveEverythingBeforeFirst(cmdout, "=");
-                            cmdout = Utilities.StringUtilities.RemoveEverythingAfterFirst(cmdout, " ");
-                            cmdout = cmdout.Replace("'", "");
-                            cmdout = cmdout.Replace("=", "");
+                            string cmdout = GeneralUtilities.GetApkPackageName(data);
                             CurrPCKG = cmdout;
                             CurrAPK = data;
                             System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer
@@ -2327,7 +2310,7 @@ namespace AndroidSideloader
                             progressBar.StatusText = "";
                             speedLabel.Text = "";
 
-                            if (Directory.Exists($"{pathname}\\{cmdout}"))
+                            if (!string.IsNullOrEmpty(cmdout) && Directory.Exists($"{pathname}\\{cmdout}"))
                             {
                                 _ = Logger.Log($"Copying OBB folder to device- {cmdout}");
                                 changeTitle($"Copying OBB folder to device...");
@@ -2428,12 +2411,10 @@ namespace AndroidSideloader
                         datazip = Utilities.StringUtilities.RemoveEverythingAfterFirst(datazip, ".");
                         datazip = datazip.Replace(".", "");
 
-                        string command = $"\"{settings.MainDir}\\7z.exe\" e \"{data}\" -o\"{zippath}\\{datazip}\\\"";
-
                         Thread t1 = new Thread(() =>
 
                         {
-                            _ = ADB.RunCommandToString(command, data);
+                            _ = Zip.ExtractFlat(data, $"{zippath}\\{datazip}");
                             output += ADB.RunAdbCommandToString($"push \"{zippath}\\{datazip}\" \"/sdcard/ModData/com.beatgames.beatsaber/Mods/SongLoader/CustomLevels/\"");
                         })
                         {
@@ -3200,21 +3181,18 @@ namespace AndroidSideloader
                                 Logger.Log($"Pulling APK from path: {apppath}", LogLevel.INFO);
                                 _ = ADB.RunAdbCommandToString($"pull \"{apppath}\"");
 
-                                string cmd = $"\"{aaptPath}\" dump badging \"{baseApkPath}\" | findstr -i \"application-label\"";
-                                Logger.Log($"Running AAPT command: {cmd}", LogLevel.INFO);
-                                string ReleaseName = ADB.RunCommandToString(cmd, aaptPath).Output;
-                                Logger.Log($"AAPT command output: {ReleaseName}", LogLevel.INFO);
-
-                                ReleaseName = Utilities.StringUtilities.RemoveEverythingBeforeFirst(ReleaseName, "'");
-                                ReleaseName = Utilities.StringUtilities.RemoveEverythingAfterFirst(ReleaseName, "\r\n");
-                                ReleaseName = ReleaseName.Replace("'", "");
+                                string apkLabel = GeneralUtilities.GetApkLabel(baseApkPath);
+                                Logger.Log($"AAPT application label: {apkLabel}", LogLevel.INFO);
                                 File.Delete(baseApkPath);
                                 Logger.Log("Base.apk deleted after extracting release name.", LogLevel.INFO);
 
-                                if (ReleaseName.Contains("Microsoft Windows"))
+                                // The label comes from the APK: keep it usable as a file name and out of the ';'-separated donor list
+                                string ReleaseName = string.IsNullOrEmpty(apkLabel)
+                                    ? RlsName
+                                    : SafePaths.ToSafeName(apkLabel.Replace(';', '_'), RlsName);
+                                if (string.IsNullOrEmpty(apkLabel))
                                 {
-                                    ReleaseName = RlsName;
-                                    Logger.Log("Release name fallback to RlsName due to Microsoft Windows detection.", LogLevel.INFO);
+                                    Logger.Log("No application label found, falling back to RlsName.", LogLevel.INFO);
                                 }
 
                                 Logger.Log($"Final Release Name: {ReleaseName}", LogLevel.INFO);
@@ -3271,7 +3249,7 @@ namespace AndroidSideloader
                     Thread t3 = new Thread(() =>
                     {
                         string packagename = game.Pckgcommand;
-                        string gameName = $"{game.Uploadgamename} v{game.Uploadversion} {game.Pckgcommand} {SideloaderUtilities.UUID().Substring(0, 1)} {deviceCodeName}";
+                        string gameName = SafePaths.ToSafeName($"{game.Uploadgamename} v{game.Uploadversion} {game.Pckgcommand} {SideloaderUtilities.UUID().Substring(0, 1)} {deviceCodeName}", game.Pckgcommand);
                         string gameZipName = $"{gameName}.zip";
 
                         // Delete both zip & txt if the files exist, most likely due to a failed upload.
@@ -3287,10 +3265,8 @@ namespace AndroidSideloader
 
                         try
                         {
-                            string path = $"{settings.MainDir}\\7z.exe";
-                            string cmd = $"7z a -mx1 \"{settings.MainDir}\\{gameZipName}\" .\\{game.Pckgcommand}\\*";
                             Program.form.changeTitle("Zipping extracted application...");
-                            _ = ADB.RunCommandToString(cmd, path);
+                            _ = Zip.CreateZip($"{settings.MainDir}\\{gameZipName}", $".\\{game.Pckgcommand}\\*", settings.MainDir);
                             if (Directory.Exists($"{settings.MainDir}\\{game.Pckgcommand}"))
                             {
                                 FileSystemUtilities.TryDeleteDirectory($"{settings.MainDir}\\{game.Pckgcommand}");
@@ -6937,17 +6913,19 @@ function onYouTubeIframeAPIReady() {
                     await Task.Delay(100);
                 }
 
-                if (File.Exists($"{settings.MainDir}\\{GameName} v{VersionInt} {packageName}.zip"))
+                string zipName = SafePaths.ToSafeName($"{GameName} v{VersionInt} {packageName}", packageName) + ".zip";
+                string zipPath = $"{settings.MainDir}\\{zipName}";
+                string desktopZipPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Desktop), zipName);
+
+                if (File.Exists(zipPath))
                 {
-                    File.Delete($"{settings.MainDir}\\{GameName} v{VersionInt} {packageName}.zip");
+                    File.Delete(zipPath);
                 }
 
-                string path = $"{settings.MainDir}\\7z.exe";
-                string cmd = $"7z a -mx1 \"{settings.MainDir}\\{GameName} v{VersionInt} {packageName}.zip\" .\\{packageName}\\*";
                 changeTitle("Zipping extracted application...");
                 Thread t3 = new Thread(() =>
                 {
-                    _ = ADB.RunCommandToString(cmd, path);
+                    _ = Zip.CreateZip(zipPath, $".\\{packageName}\\*", settings.MainDir);
                 })
                 {
                     IsBackground = true
@@ -6959,18 +6937,18 @@ function onYouTubeIframeAPIReady() {
                     await Task.Delay(100);
                 }
 
-                if (File.Exists($"{Environment.GetFolderPath(Environment.SpecialFolder.Desktop)}\\{GameName} v{VersionInt} {packageName}.zip"))
+                if (File.Exists(desktopZipPath))
                 {
-                    File.Delete($"{Environment.GetFolderPath(Environment.SpecialFolder.Desktop)}\\{GameName} v{VersionInt} {packageName}.zip");
+                    File.Delete(desktopZipPath);
                 }
 
-                File.Copy($"{settings.MainDir}\\{GameName} v{VersionInt} {packageName}.zip", $"{Environment.GetFolderPath(Environment.SpecialFolder.Desktop)}\\{GameName} v{VersionInt} {packageName}.zip");
-                File.Delete($"{settings.MainDir}\\{GameName} v{VersionInt} {packageName}.zip");
+                File.Copy(zipPath, desktopZipPath);
+                File.Delete(zipPath);
                 FileSystemUtilities.TryDeleteDirectory($"{settings.MainDir}\\{packageName}");
                 isworking = false;
                 changeTitle("");
                 progressBar.IsIndeterminate = false;
-                _ = FlexibleMessageBox.Show(Program.form, $"{GameName} pulled to:\n\n{GameName} v{VersionInt} {packageName}.zip\n\nOn your desktop!");
+                _ = FlexibleMessageBox.Show(Program.form, $"{GameName} pulled to:\n\n{zipName}\n\nOn your desktop!");
             }
         }
 

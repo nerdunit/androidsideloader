@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
 namespace AndroidSideloader.Utilities
@@ -18,33 +19,6 @@ namespace AndroidSideloader.Utilities
         public static string RandomPackageName()
         {
             return $"com.{GeneralUtilities.randomString(rand.Next(3, 8))}.{GeneralUtilities.randomString(rand.Next(3, 8))}";
-        }
-        public static string CommandOutput = "";
-        public static string CommandError = "";
-
-        public static void ExecuteCommand(string command)
-        {
-            ProcessStartInfo processInfo = new ProcessStartInfo("cmd.exe", "/c " + command)
-            {
-                CreateNoWindow = true,
-                UseShellExecute = false,
-                RedirectStandardError = true,
-                RedirectStandardOutput = true
-            };
-
-            Process process = Process.Start(processInfo);
-
-            process.OutputDataReceived += (object sender, DataReceivedEventArgs e) =>
-                CommandOutput += e.Data;
-            process.BeginOutputReadLine();
-
-            process.ErrorDataReceived += (object sender, DataReceivedEventArgs e) =>
-                CommandError += e.Data;
-            process.BeginErrorReadLine();
-
-            process.WaitForExit();
-
-            process.Close();
         }
 
         public static void Melt()
@@ -74,28 +48,81 @@ namespace AndroidSideloader.Utilities
             return res.ToString();
         }
 
-        public static ProcessOutput startProcess(string process, string path, string command)
+        /// <summary>
+        /// Runs an executable directly (never through cmd.exe) and returns its stdout and stderr.
+        /// <paramref name="arguments"/> must already be quoted, e.g. with <see cref="ProcessArgs.Join(string[])"/>.
+        /// </summary>
+        public static ProcessOutput RunProcess(string fileName, string arguments, string workingDir = null)
         {
-            _ = Logger.Log($"Ran process {process} with command {command} in path {path}");
-            Process cmd = new Process();
-            cmd.StartInfo.FileName = "cmd.exe";
-            cmd.StartInfo.RedirectStandardInput = true;
-            cmd.StartInfo.RedirectStandardOutput = true;
-            cmd.StartInfo.RedirectStandardError = true;
-            cmd.StartInfo.WorkingDirectory = path;
-            cmd.StartInfo.CreateNoWindow = true;
-            cmd.StartInfo.UseShellExecute = false;
-            _ = cmd.Start();
-            cmd.StandardInput.WriteLine(command);
-            cmd.StandardInput.Flush();
-            cmd.StandardInput.Close();
-            cmd.WaitForExit();
-            string error = cmd.StandardError.ReadToEnd();
-            string output = cmd.StandardOutput.ReadToEnd();
-            _ = Logger.Log($"Output: {output}");
-            _ = Logger.Log($"Error: {error}", LogLevel.ERROR);
-            return new ProcessOutput(output, error);
+            string logcmd = $"{Path.GetFileName(fileName)} {arguments}".Replace(Environment.CurrentDirectory, "CurrentDirectory");
+            _ = Logger.Log($"Running: {logcmd}");
+
+            try
+            {
+                using (var proc = new Process())
+                {
+                    proc.StartInfo = new ProcessStartInfo
+                    {
+                        FileName = fileName,
+                        Arguments = arguments,
+                        WorkingDirectory = string.IsNullOrEmpty(workingDir) ? Environment.CurrentDirectory : workingDir,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        CreateNoWindow = true,
+                        UseShellExecute = false
+                    };
+                    _ = proc.Start();
+
+                    // Read stderr concurrently so a full pipe can't deadlock the child
+                    var errorTask = proc.StandardError.ReadToEndAsync();
+                    string output = proc.StandardOutput.ReadToEnd();
+                    string error = errorTask.Result;
+                    proc.WaitForExit();
+
+                    if (!string.IsNullOrWhiteSpace(error))
+                    {
+                        _ = Logger.Log(error, LogLevel.ERROR);
+                    }
+                    return new ProcessOutput(output, error);
+                }
+            }
+            catch (Exception ex)
+            {
+                _ = Logger.Log($"Failed to run {Path.GetFileName(fileName)}: {ex.Message}", LogLevel.ERROR);
+                return new ProcessOutput("", $"Exception occurred: {ex.Message}");
+            }
         }
 
+        /// <summary>
+        /// Output of "aapt dump badging" for an APK, or an empty string if aapt fails.
+        /// </summary>
+        public static string GetApkBadging(string apkPath)
+        {
+            return RunProcess(MainForm.aaptPath, ProcessArgs.Join("dump", "badging", apkPath), Environment.CurrentDirectory).Output ?? string.Empty;
+        }
+
+        /// <summary>
+        /// Package name of an APK (e.g. com.example.game), or an empty string if it can't be read.
+        /// </summary>
+        public static string GetApkPackageName(string apkPath)
+        {
+            Match m = Regex.Match(GetApkBadging(apkPath), @"^package:\s+name='([^']+)'", RegexOptions.Multiline);
+            return m.Success ? m.Groups[1].Value : string.Empty;
+        }
+
+        /// <summary>
+        /// Display label of an APK, or an empty string if it can't be read.
+        /// Prefers the default label and falls back to the first localised one.
+        /// </summary>
+        public static string GetApkLabel(string apkPath)
+        {
+            string badging = GetApkBadging(apkPath);
+            Match m = Regex.Match(badging, @"^application-label:'([^'\r\n]*)'", RegexOptions.Multiline);
+            if (!m.Success || string.IsNullOrWhiteSpace(m.Groups[1].Value))
+            {
+                m = Regex.Match(badging, @"^application-label-[^:\r\n]*:'([^'\r\n]*)'", RegexOptions.Multiline);
+            }
+            return m.Success ? m.Groups[1].Value.Trim() : string.Empty;
+        }
     }
 }

@@ -65,6 +65,24 @@ namespace AndroidSideloader.Utilities
         }
 
         /// <summary>
+        /// Turns an untrusted display name (game title, APK label, device codename) into a plain
+        /// file name: forbidden and control characters become '_', leading/trailing spaces and
+        /// trailing dots are removed, and the length is capped. Returns <paramref name="fallback"/>
+        /// if the result still isn't a safe name.
+        /// </summary>
+        public static string ToSafeName(string name, string fallback = "unnamed")
+        {
+            if (string.IsNullOrEmpty(name)) return fallback;
+
+            var chars = name.Select(c => char.IsControl(c) || ForbiddenNameChars.Contains(c) ? '_' : c).ToArray();
+            string cleaned = new string(chars).Trim();
+            if (cleaned.Length > MaxNameLength) cleaned = cleaned.Substring(0, MaxNameLength);
+            cleaned = cleaned.TrimEnd('.', ' ');
+
+            return IsSafeName(cleaned) ? cleaned : fallback;
+        }
+
+        /// <summary>
         /// Combines <paramref name="baseDir"/> and <paramref name="child"/> and returns the full path,
         /// throwing <see cref="UnsafePathException"/> unless the result is strictly inside baseDir.
         /// </summary>

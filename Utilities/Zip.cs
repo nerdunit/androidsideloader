@@ -17,6 +17,26 @@ namespace AndroidSideloader.Utilities
     {
         private static readonly SettingsManager settings = SettingsManager.Instance;
 
+        public static string SevenZipPath => Path.Combine(Environment.CurrentDirectory, "7z.exe");
+
+        /// <summary>
+        /// Runs "7z a -mx1 zipPath source" in <paramref name="workingDir"/>, without cmd.exe.
+        /// A relative <paramref name="source"/> such as ".\folder\*" stores entries without the folder prefix.
+        /// </summary>
+        public static ProcessOutput CreateZip(string zipPath, string source, string workingDir)
+        {
+            return GeneralUtilities.RunProcess(SevenZipPath, ProcessArgs.Join("a", "-mx1", zipPath, source), workingDir);
+        }
+
+        /// <summary>
+        /// Runs "7z e archive -ooutputDir -y" (flat extraction), without cmd.exe.
+        /// </summary>
+        public static ProcessOutput ExtractFlat(string archive, string outputDir)
+        {
+            string outDir = outputDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            return GeneralUtilities.RunProcess(SevenZipPath, ProcessArgs.Join("e", archive, "-o" + outDir, "-y"), Path.GetDirectoryName(archive));
+        }
+
         // Progress callback: (percent, eta)
         public static Action<float, TimeSpan?> ExtractionProgressCallback { get; set; }
         public static Action<string> ExtractionStatusCallback { get; set; }
@@ -64,7 +84,7 @@ namespace AndroidSideloader.Utilities
             ProcessStartInfo pro = new ProcessStartInfo
             {
                 WindowStyle = ProcessWindowStyle.Hidden,
-                FileName = "7z.exe",
+                FileName = SevenZipPath,
                 Arguments = args,
                 CreateNoWindow = true,
                 UseShellExecute = false,
