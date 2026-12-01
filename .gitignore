@@ -1,5 +1,6 @@
 *.pdb
 *.xml
+!FodyWeavers.xml
 *.xsd
 AndroidSideloader.csproj.user
 .env
