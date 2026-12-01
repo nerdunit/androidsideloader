@@ -171,6 +171,8 @@ namespace AndroidSideloader
                 Process started = Process.Start(new ProcessStartInfo
                 {
                     FileName = newExePath,
+                    // The new version deletes this EXE once this process has exited (Program.CleanupOldExecutable)
+                    Arguments = ProcessArgs.Join(Program.CleanupOldArg, Application.ExecutablePath),
                     WorkingDirectory = Application.StartupPath,
                     UseShellExecute = true
                 });
@@ -179,8 +181,7 @@ namespace AndroidSideloader
                     throw new InvalidOperationException("The updated executable did not start");
                 }
 
-                // Only delete the current version once the new one is running
-                Utilities.GeneralUtilities.Melt();
+                Environment.Exit(0);
             }
             catch (Exception ex)
             {

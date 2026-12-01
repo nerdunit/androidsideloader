@@ -2,6 +2,8 @@
 using System;
 using System.IO;
 using System.Security.Permissions;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace AndroidSideloader
@@ -66,11 +68,90 @@ namespace AndroidSideloader
             settings = SettingsManager.Instance;
             AppDomain currentDomain = AppDomain.CurrentDomain;
             currentDomain.UnhandledException += new UnhandledExceptionEventHandler(CrashHandler);
+            StartOldExecutableCleanup();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             form = new MainForm();
             Application.Run(form);
             //form.Show();
+        }
+
+        /// <summary>
+        /// Command-line switch the updater passes to the new version, followed by the path of the old EXE to delete.
+        /// </summary>
+        public const string CleanupOldArg = "--cleanup-old";
+
+        // After a self-update, delete the previous EXE once its process has exited
+        private static void StartOldExecutableCleanup()
+        {
+            string[] args = Environment.GetCommandLineArgs();
+            int index = Array.FindIndex(args, a => string.Equals(a, CleanupOldArg, StringComparison.OrdinalIgnoreCase));
+            if (index < 0)
+            {
+                return;
+            }
+            if (index + 1 >= args.Length)
+            {
+                _ = Logger.Log($"{CleanupOldArg} given without a path; nothing deleted", LogLevel.WARNING);
+                return;
+            }
+
+            string target = args[index + 1];
+            _ = Task.Run(() => CleanupOldExecutable(target));
+        }
+
+        private static void CleanupOldExecutable(string target)
+        {
+            string fullPath;
+            try
+            {
+                fullPath = Path.GetFullPath(target);
+            }
+            catch (Exception ex)
+            {
+                _ = Logger.Log($"Refusing to delete old version '{target}': {ex.Message}", LogLevel.WARNING);
+                return;
+            }
+
+            // Only an .exe directly inside the app folder, and never the running EXE itself
+            string appDir = Application.StartupPath;
+            bool directlyInAppDir = SafePaths.IsStrictlyUnder(appDir, fullPath) &&
+                string.Equals(Path.GetDirectoryName(fullPath)?.TrimEnd(Path.DirectorySeparatorChar),
+                              Path.GetFullPath(appDir).TrimEnd(Path.DirectorySeparatorChar),
+                              StringComparison.OrdinalIgnoreCase);
+            bool isExe = string.Equals(Path.GetExtension(fullPath), ".exe", StringComparison.OrdinalIgnoreCase);
+            bool isSelf = string.Equals(fullPath, Path.GetFullPath(Application.ExecutablePath), StringComparison.OrdinalIgnoreCase);
+            if (!directlyInAppDir || !isExe || isSelf)
+            {
+                _ = Logger.Log($"Refusing to delete old version '{target}': not another .exe in {appDir}", LogLevel.WARNING);
+                return;
+            }
+
+            if (!File.Exists(fullPath))
+            {
+                _ = Logger.Log($"Old version '{fullPath}' is already gone");
+                return;
+            }
+
+            // The old process may still be exiting, so retry for a few seconds
+            for (int attempt = 1; attempt <= 10; attempt++)
+            {
+                try
+                {
+                    File.Delete(fullPath);
+                    _ = Logger.Log($"Deleted old version '{fullPath}'");
+                    return;
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                {
+                    if (attempt == 10)
+                    {
+                        _ = Logger.Log($"Could not delete old version '{fullPath}': {ex.Message}", LogLevel.WARNING);
+                        return;
+                    }
+                    Thread.Sleep(500);
+                }
+            }
         }
 
         private static string GetUserConfigPath()

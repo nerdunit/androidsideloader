@@ -21,18 +21,6 @@ namespace AndroidSideloader.Utilities
             return $"com.{GeneralUtilities.randomString(rand.Next(3, 8))}.{GeneralUtilities.randomString(rand.Next(3, 8))}";
         }
 
-        public static void Melt()
-        {
-            _ = Process.Start(new ProcessStartInfo()
-            {
-                Arguments = "/C choice /C Y /N /D Y /T 5 & Del \"" + Application.ExecutablePath + "\"",
-                WindowStyle = ProcessWindowStyle.Hidden,
-                CreateNoWindow = true,
-                FileName = "cmd.exe"
-            });
-            Environment.Exit(0);
-        }
-
         private static readonly Random rand = new Random();
         public static string randomString(int length)
         {
