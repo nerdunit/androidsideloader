@@ -49,6 +49,28 @@ namespace AndroidSideloader.Utilities
         }
 
         /// <summary>
+        /// Opens a clicked link in the browser, but only if it is an http or https URL.
+        /// Link text comes from game notes and messages, so anything else (file:, ms-*, a local path) is refused.
+        /// </summary>
+        public static void OpenWebLink(string link)
+        {
+            string text = (link ?? "").Trim();
+            if (text.StartsWith("www.", StringComparison.OrdinalIgnoreCase))
+            {
+                text = "https://" + text;
+            }
+
+            if (!Uri.TryCreate(text, UriKind.Absolute, out Uri uri) ||
+                (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            {
+                _ = Logger.Log($"Refusing to open link that is not http(s): {link}", LogLevel.WARNING);
+                return;
+            }
+
+            _ = Process.Start(uri.AbsoluteUri);
+        }
+
+        /// <summary>
         /// Runs an executable directly (never through cmd.exe) and returns its stdout and stderr.
         /// <paramref name="arguments"/> must already be quoted, e.g. with <see cref="ProcessArgs.Join(string[])"/>.
         /// </summary>

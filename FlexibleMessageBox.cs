@@ -800,7 +800,7 @@ namespace JR.Utils.GUI.Forms
                 try
                 {
                     Cursor.Current = Cursors.WaitCursor;
-                    _ = Process.Start(e.LinkText);
+                    AndroidSideloader.Utilities.GeneralUtilities.OpenWebLink(e.LinkText);
                 }
                 finally
                 {

@@ -576,12 +576,6 @@ namespace AndroidSideloader
                     url = "https://" + url;
                 }
 
-                System.Net.ServicePointManager.SecurityProtocol =
-                    System.Net.SecurityProtocolType.Tls |
-                    System.Net.SecurityProtocolType.Tls11 |
-                    System.Net.SecurityProtocolType.Tls12 |
-                    System.Net.SecurityProtocolType.Ssl3;
-
                 var request = DnsHelper.CreateWebRequest(url);
                 request.Timeout = 15000;
                 using (var response = request.GetResponse())
@@ -818,12 +812,6 @@ namespace AndroidSideloader
         {
             try
             {
-                System.Net.ServicePointManager.SecurityProtocol =
-                    System.Net.SecurityProtocolType.Tls |
-                    System.Net.SecurityProtocolType.Tls11 |
-                    System.Net.SecurityProtocolType.Tls12 |
-                    System.Net.SecurityProtocolType.Ssl3;
-
                 var request = DnsHelper.CreateWebRequest(url);
                 request.Method = "HEAD";
                 request.Timeout = 5000;

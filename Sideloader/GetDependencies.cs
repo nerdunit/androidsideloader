@@ -22,7 +22,7 @@ namespace AndroidSideloader
 
             WebClient client = new WebClient();
             ServicePointManager.Expect100Continue = true;
-            ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+            ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | SecurityProtocolType.Tls13;
             var currentAccessedWebsite = "";
             try
             {
@@ -147,7 +147,7 @@ namespace AndroidSideloader
             using (var client = new WebClient())
             {
                 ServicePointManager.Expect100Continue = true;
-                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | SecurityProtocolType.Tls13;
                 DownloadFileWithDnsFallback(client, url, localPath);
             }
         }
@@ -177,7 +177,7 @@ namespace AndroidSideloader
             using (var client = new WebClient())
             {
                 ServicePointManager.Expect100Continue = true;
-                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | SecurityProtocolType.Tls13;
                 DownloadVerified(client, url, localPath, remoteFileName);
             }
         }
@@ -269,7 +269,7 @@ namespace AndroidSideloader
 
                 WebClient client = new WebClient();
                 ServicePointManager.Expect100Continue = true;
-                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | SecurityProtocolType.Tls13;
 
                 _ = Logger.Log($"Checking for Local rclone...");
                 string dirRclone = Path.Combine(Environment.CurrentDirectory, "rclone");

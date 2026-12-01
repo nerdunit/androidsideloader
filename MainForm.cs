@@ -1721,7 +1721,7 @@ namespace AndroidSideloader
             bool codenameExists = false;
             try
             {
-                codenameExists = HttpClient.GetStringAsync(codeNamesLink).Result.Contains(deviceCodeName);
+                codenameExists = IsListedCodename(HttpClient.GetStringAsync(codeNamesLink).Result, deviceCodeName);
             }
             catch
             {
@@ -3266,7 +3266,7 @@ namespace AndroidSideloader
             bool codenameExists = false;
             try
             {
-                codenameExists = HttpClient.GetStringAsync(codeNamesLink).Result.Contains(deviceCodeName);
+                codenameExists = IsListedCodename(HttpClient.GetStringAsync(codeNamesLink).Result, deviceCodeName);
             }
             catch
             {
@@ -9975,11 +9975,24 @@ function onYouTubeIframeAPIReady() {
             _queuePanel.Invalidate();
         }
 
+        // The device counts as a Meta headset only if its codename is a whole line of the codenames file.
+        // An empty codename (no device, or getprop failed) never matches.
+        private static bool IsListedCodename(string codenamesFile, string deviceCodeName)
+        {
+            if (string.IsNullOrWhiteSpace(deviceCodeName) || string.IsNullOrEmpty(codenamesFile))
+            {
+                return false;
+            }
+
+            return codenamesFile.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+                .Any(line => string.Equals(line.Trim(), deviceCodeName, StringComparison.OrdinalIgnoreCase));
+        }
+
         private void notesRichTextBox_LinkClicked(object sender, LinkClickedEventArgs e)
         {
             try
             {
-                Process.Start(e.LinkText);
+                GeneralUtilities.OpenWebLink(e.LinkText);
             }
             catch (Exception ex)
             {

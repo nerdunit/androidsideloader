@@ -46,7 +46,7 @@ namespace AndroidSideloader
             string PwTxtPath = Path.Combine(Environment.CurrentDirectory, "rclone\\pw.txt");
             if (File.Exists(PwTxtPath))
             {
-                rclonepw = File.ReadAllText(PwTxtPath);
+                rclonepw = File.ReadAllText(PwTxtPath).TrimEnd('\r', '\n');
             }
         }
 
@@ -56,6 +56,19 @@ namespace AndroidSideloader
         public static string rclonepw = "";
 
         private static readonly Process rclone = new Process();
+
+        // The rclone Process is shared by every command here, so clear the password when a command doesn't use it.
+        private static void SetConfigPassword(string password)
+        {
+            if (string.IsNullOrEmpty(password))
+            {
+                rclone.StartInfo.EnvironmentVariables.Remove("RCLONE_CONFIG_PASS");
+            }
+            else
+            {
+                rclone.StartInfo.EnvironmentVariables["RCLONE_CONFIG_PASS"] = password;
+            }
+        }
 
         // Run an RCLONE Command that accesses the Download Config.
         public static ProcessOutput runRcloneCommand_DownloadConfig(string command)
@@ -84,11 +97,12 @@ namespace AndroidSideloader
                 command += " --contimeout 5s --timeout 10s --retries 0 --low-level-retries 1";
             }
 
-            // set rclonepw
+            // set rclonepw (rclone reads the config password from RCLONE_CONFIG_PASS)
             if (rclonepw.Length > 0)
             {
                 command += " --ask-password=false";
             }
+            SetConfigPassword(rclonepw);
 
             string logcmd = Utilities.StringUtilities.RemoveEverythingBeforeFirst(command, "rclone.exe");
             if (logcmd.Contains($"\"{settings.CurrentLogPath}\""))
@@ -202,6 +216,7 @@ namespace AndroidSideloader
             {
                 command += $" --config {uploadConfigPath}";
             }
+            SetConfigPassword(null);
 
             string logcmd = Utilities.StringUtilities.RemoveEverythingBeforeFirst(command, "rclone.exe");
             if (logcmd.Contains($"\"{settings.CurrentLogPath}\""))
@@ -281,6 +296,7 @@ namespace AndroidSideloader
             string originalCommand = command;
             // Rclone output is unicode, else it will show garbage instead of unicode characters
             rclone.StartInfo.StandardOutputEncoding = Encoding.UTF8;
+            SetConfigPassword(null);
 
             string logcmd = Utilities.StringUtilities.RemoveEverythingBeforeFirst(command, "rclone.exe");
             if (logcmd.Contains($"\"{settings.CurrentLogPath}\""))

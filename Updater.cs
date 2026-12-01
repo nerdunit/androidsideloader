@@ -144,7 +144,7 @@ namespace AndroidSideloader
             try
             {
                 ServicePointManager.Expect100Continue = true;
-                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | SecurityProtocolType.Tls13;
 
                 string expectedSha256 = GetReleaseAssetSha256(tag, assetName);
 

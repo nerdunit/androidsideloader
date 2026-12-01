@@ -128,8 +128,15 @@ namespace AndroidSideloader
                 string uploadConfigDest = Path.Combine(currentDir, "rclone", "upload.config");
                 if (File.Exists(uploadConfigSource))
                 {
-                    Directory.CreateDirectory(Path.GetDirectoryName(uploadConfigDest));
-                    File.Copy(uploadConfigSource, uploadConfigDest, true);
+                    if (IsSafeUploadConfig(uploadConfigSource, out string unsafeReason))
+                    {
+                        Directory.CreateDirectory(Path.GetDirectoryName(uploadConfigDest));
+                        File.Copy(uploadConfigSource, uploadConfigDest, true);
+                    }
+                    else
+                    {
+                        _ = Logger.Log($"Not installing upload.config from meta.7z: {unsafeReason}", LogLevel.WARNING);
+                    }
                 }
 
                 Logger.Log($"Directory moves in {sw.ElapsedMilliseconds}ms");
@@ -762,6 +769,48 @@ namespace AndroidSideloader
             {
                 Logger.Log($"Fallback delete also failed for {path}: {ex.Message}", LogLevel.ERROR);
             }
+        }
+
+        // upload.config arrives inside meta.7z, so users never wrote it. Refuse any option that makes rclone
+        // run a program (the sftp "ssh" option, "command", "*_command"), and encrypted configs we can't inspect.
+        private static bool IsSafeUploadConfig(string path, out string reason)
+        {
+            reason = null;
+            string[] lines;
+            try
+            {
+                lines = File.ReadAllLines(path);
+            }
+            catch (Exception ex)
+            {
+                reason = $"could not read it ({ex.Message})";
+                return false;
+            }
+
+            foreach (string rawLine in lines)
+            {
+                string line = rawLine.Trim();
+                if (line.StartsWith("RCLONE_ENCRYPT_", StringComparison.Ordinal))
+                {
+                    reason = "it is encrypted and can't be checked";
+                    return false;
+                }
+
+                int eq = line.IndexOf('=');
+                if (eq <= 0 || line.StartsWith("#") || line.StartsWith(";"))
+                {
+                    continue;
+                }
+
+                string key = line.Substring(0, eq).Trim().ToLowerInvariant().Replace('-', '_');
+                if (key == "ssh" || key == "command" || key.EndsWith("_command", StringComparison.Ordinal))
+                {
+                    reason = $"it sets '{key}', which makes rclone run a program";
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         // Move directory only if source exists
