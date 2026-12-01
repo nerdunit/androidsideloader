@@ -160,6 +160,24 @@ namespace AndroidSideloader
                 .Any(p => string.Equals(p.Trim(), packageName, StringComparison.Ordinal));
         }
 
+        public const string OsUpdaterPackage = "com.oculus.updater";
+
+        /// <summary>
+        /// Reads whether the headset's OS updater package is disabled: true if disabled, false if enabled,
+        /// null if unknown (no device, or adb failed). Blocks on adb; never call it on the UI thread.
+        /// </summary>
+        public static bool? AreOsUpdatesDisabled()
+        {
+            ProcessOutput result = RunAdbProcess("shell pm list packages -d", null, true, out int exitCode);
+            if (exitCode != 0)
+            {
+                return null;
+            }
+            return result.Output
+                .Split(new[] { '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries)
+                .Any(line => string.Equals(line.Trim(), "package:" + OsUpdaterPackage, StringComparison.Ordinal));
+        }
+
         private const string DeviceAaptPath = "/data/local/tmp/rookie-aapt";
         private static readonly object DeviceAaptLock = new object();
         // Device serials whose copy of rookie-aapt was checked against the pin this session
