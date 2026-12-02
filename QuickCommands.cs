@@ -1,3 +1,4 @@
+using AndroidSideloader.Utilities;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -32,9 +33,23 @@ namespace AndroidSideloader
         }
     }
 
+    /// <summary>
+    /// A quick command the user saved, kept in settings.json. Command is the full line as typed, starting with "adb".
+    /// </summary>
+    public sealed class CustomQuickCommand
+    {
+        public string Id { get; set; }
+        public string Label { get; set; }
+        public string Command { get; set; }
+    }
+
     internal static class QuickCommands
     {
         public const string StorePackage = "com.oculus.store";
+
+        public const int MaxCustomCommands = 50;
+        public const int MaxCustomLabelLength = 40;
+        public const int MaxCustomCommandLength = 2000;
 
         private const string DebugPropNote = "\n\nA debug setting: it resets on reboot, and only some apps respect it.";
         private const string ObbRoot = "/sdcard/Android/obb";
@@ -150,6 +165,91 @@ namespace AndroidSideloader
         {
             command.Confirm = confirm;
             return command;
+        }
+
+        /// <summary>
+        /// Checks a label and command for a custom quick command. Returns null if both are fine, else the reason.
+        /// </summary>
+        internal static string ValidateCustom(string label, string command)
+        {
+            string error = ValidateCustomShape(label, command);
+            return error ?? (ADB.ParseAdbCommandLine(command.Trim(), out _, out string parseError) ? null : parseError);
+        }
+
+        // The checks that don't need ADB. SettingsManager.Load uses only these: ADB's static
+        // initializer reads SettingsManager.Instance, so calling ADB while settings load would re-enter it.
+        private static string ValidateCustomShape(string label, string command)
+        {
+            label = label?.Trim() ?? "";
+            command = command?.Trim() ?? "";
+            if (label.Length == 0)
+            {
+                return "Enter a label.";
+            }
+            if (label.Length > MaxCustomLabelLength)
+            {
+                return $"The label is longer than {MaxCustomLabelLength} characters.";
+            }
+            if (label.Any(char.IsControl))
+            {
+                return "The label contains control characters.";
+            }
+            if (command.Length == 0)
+            {
+                return "Enter a command.";
+            }
+            if (command.Length > MaxCustomCommandLength)
+            {
+                return $"The command is longer than {MaxCustomCommandLength} characters.";
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Cleans the custom commands loaded from settings.json: drops null, empty or over-long entries,
+        /// gives each a unique id, and keeps at most MaxCustomCommands. A command that doesn't parse
+        /// is kept and refused with the parse error when clicked.
+        /// </summary>
+        internal static CustomQuickCommand[] SanitizeCustom(IEnumerable<CustomQuickCommand> commands)
+        {
+            var ids = new HashSet<string>(StringComparer.Ordinal);
+            var result = new List<CustomQuickCommand>();
+            foreach (CustomQuickCommand command in commands ?? Enumerable.Empty<CustomQuickCommand>())
+            {
+                if (result.Count >= MaxCustomCommands)
+                {
+                    break;
+                }
+                if (command == null || ValidateCustomShape(command.Label, command.Command) != null)
+                {
+                    continue;
+                }
+
+                string id = command.Id?.Trim();
+                if (string.IsNullOrEmpty(id) || !ids.Add(id))
+                {
+                    id = Guid.NewGuid().ToString("N");
+                    _ = ids.Add(id);
+                }
+                result.Add(new CustomQuickCommand { Id = id, Label = command.Label.Trim(), Command = command.Command.Trim() });
+            }
+            return result.ToArray();
+        }
+
+        /// <summary>
+        /// The prompt for a custom command that matches one of the risky built-ins (reboot, pm clear,
+        /// USB mode, tcpip), or null to run it without asking.
+        /// </summary>
+        internal static string ConfirmForCustom(IList<string> args)
+        {
+            string line = ProcessArgs.Join(args);
+            string reason =
+                Regex.IsMatch(line, @"\breboot\b") ? "It reboots the headset." :
+                Regex.IsMatch(line, @"\bpm\s+clear\b") ? "It clears all data of an app." :
+                Regex.IsMatch(line, @"\bsetFunctions\b") ? "It changes the USB mode, which can drop the ADB connection." :
+                Regex.IsMatch(line, @"\btcpip\b") ? "It restarts the headset's adb in TCP/IP mode." :
+                null;
+            return reason == null ? null : $"Run this command?\n\nadb {line}\n\n{reason}";
         }
 
         // Parses "inet 192.168.1.20/24 ..." rather than relying on a column position

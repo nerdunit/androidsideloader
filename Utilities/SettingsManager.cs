@@ -154,6 +154,7 @@ namespace AndroidSideloader.Utilities
 
         // ADB command window
         public bool AdbQuickCommandsExpanded { get; set; } = false;
+        public CustomQuickCommand[] CustomQuickCommands { get; set; } = new CustomQuickCommand[0];
 
         // Sort state persistence
         public int SortColumn { get; set; } = 0;
@@ -219,6 +220,17 @@ namespace AndroidSideloader.Utilities
             {
                 Debug.WriteLine($"Error loading settings: {ex.Message}");
                 CreateDefaultSettings();
+            }
+
+            // A hand-edited file must not break the ADB command window, nor reset the other settings
+            try
+            {
+                CustomQuickCommands = QuickCommands.SanitizeCustom(CustomQuickCommands);
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Error loading custom quick commands: {ex.Message}");
+                CustomQuickCommands = new CustomQuickCommand[0];
             }
         }
 
@@ -299,6 +311,8 @@ namespace AndroidSideloader.Utilities
             WindowWidth = -1;
             WindowHeight = -1;
             WindowMaximized = false;
+            AdbQuickCommandsExpanded = false;
+            CustomQuickCommands = new CustomQuickCommand[0];
             SortColumn = 0;
             SortAscending = true;
             QueuedGames = new string[0];

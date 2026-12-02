@@ -188,6 +188,9 @@
     <Compile Include="AdbCommandForm.cs">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="CustomQuickCommandForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="GalleryView.cs">
       <SubType>Component</SubType>
     </Compile>

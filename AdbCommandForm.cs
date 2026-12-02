@@ -24,6 +24,10 @@ namespace AndroidSideloader
         private static readonly Color DimText = Color.FromArgb(120, 120, 120);
 
         private readonly List<KeyValuePair<RoundButton, QuickCommand>> quickButtons = new List<KeyValuePair<RoundButton, QuickCommand>>();
+        private readonly List<KeyValuePair<RoundButton, CustomQuickCommand>> customButtons = new List<KeyValuePair<RoundButton, CustomQuickCommand>>();
+        private readonly List<Control> customControls = new List<Control>();  // the CUSTOM row, rebuilt on change
+        private ContextMenuStrip customMenu;
+        private int builtInHeight;      // height of the built-in rows in pnlQuick
         private RoundButton btnToggleUpdates;
         private bool? hasDevice;        // null until the device check finishes
         private bool? updatesDisabled;  // true = OS updates disabled, false = enabled, null = unknown
@@ -346,6 +350,94 @@ namespace AndroidSideloader
                 pnlQuick.Controls.Add(button);
             }
 
+            builtInHeight = y + QuickButtonHeight;
+            pnlQuick.ResumeLayout(false);
+            BuildCustomRow();
+        }
+
+        // The CUSTOM row after the built-ins: the user's saved commands and "+ ADD".
+        // Rebuilt whenever a command is added, edited or deleted.
+        private void BuildCustomRow()
+        {
+            pnlQuick.SuspendLayout();
+            foreach (Control control in customControls)
+            {
+                toolTip.SetToolTip(control, null);
+                pnlQuick.Controls.Remove(control);
+                control.Dispose();
+            }
+            customControls.Clear();
+            customButtons.Clear();
+
+            if (customMenu == null)
+            {
+                customMenu = new ContextMenuStrip(components)
+                {
+                    BackColor = Color.FromArgb(40, 42, 48),
+                    ForeColor = Color.White,
+                    ShowImageMargin = false,
+                    Renderer = new MainForm.CenteredMenuRenderer(),
+                };
+                customMenu.Items.Add("Edit…", null, CustomEdit_Click);
+                customMenu.Items.Add("Delete", null, CustomDelete_Click);
+            }
+
+            int buttonsLeft = CategoryColumnWidth;
+            int buttonsRight = pnlQuick.Width;
+            int y = builtInHeight + QuickButtonGap + 4;
+            int x = buttonsLeft;
+            int tabIndex = quickButtons.Count + 1;
+            var buttonFont = new Font("Segoe UI", 8F, FontStyle.Bold);
+
+            Point NextSlot(int width)
+            {
+                if (x > buttonsLeft && x + width > buttonsRight)
+                {
+                    x = buttonsLeft;
+                    y += QuickButtonHeight + QuickButtonGap;
+                }
+                var slot = new Point(x, y);
+                x += width + QuickButtonGap;
+                return slot;
+            }
+
+            var categoryLabel = new Label
+            {
+                AutoSize = false,
+                Font = new Font("Segoe UI", 7.5F, FontStyle.Bold),
+                ForeColor = DimText,
+                Location = new Point(0, y),
+                Size = new Size(CategoryColumnWidth - 8, QuickButtonHeight),
+                Text = "CUSTOM",
+                TextAlign = ContentAlignment.MiddleLeft,
+            };
+            customControls.Add(categoryLabel);
+
+            foreach (CustomQuickCommand command in settings.CustomQuickCommands)
+            {
+                int width = Math.Min(buttonsRight - buttonsLeft,
+                    Math.Max(56, TextRenderer.MeasureText(command.Label, buttonFont).Width + 18));
+                Point location = NextSlot(width);
+                RoundButton button = NewQuickButton(command.Label, buttonFont, location.X, location.Y, width, tabIndex++);
+                button.ContextMenuStrip = customMenu;
+                toolTip.SetToolTip(button, "Your command. Right-click to edit or delete it.\n\n" + command.Command);
+                button.Click += CustomButton_Click;
+                customButtons.Add(new KeyValuePair<RoundButton, CustomQuickCommand>(button, command));
+                customControls.Add(button);
+            }
+
+            string addText = "+ ADD";
+            int addWidth = Math.Max(56, TextRenderer.MeasureText(addText, buttonFont).Width + 18);
+            Point addLocation = NextSlot(addWidth);
+            RoundButton btnAdd = NewQuickButton(addText, buttonFont, addLocation.X, addLocation.Y, addWidth, tabIndex);
+            SetButtonEnabled(btnAdd, true);
+            toolTip.SetToolTip(btnAdd, settings.CustomQuickCommands.Length >= QuickCommands.MaxCustomCommands
+                ? $"You have the maximum of {QuickCommands.MaxCustomCommands} custom commands."
+                : "Save a command of your own as a button here.\nIt starts with the command in the box above.");
+            btnAdd.Click += CustomAdd_Click;
+            customControls.Add(btnAdd);
+
+            pnlQuick.Controls.AddRange(customControls.ToArray());
             pnlQuick.Height = y + QuickButtonHeight;
             pnlQuick.ResumeLayout(false);
             UpdateButtons();
@@ -441,6 +533,11 @@ namespace AndroidSideloader
             foreach (var entry in quickButtons)
             {
                 SetButtonEnabled(entry.Key, !busy && (!entry.Value.NeedsDevice || hasDevice == true));
+            }
+            // Like Send, custom commands don't need a device (they may be host-side)
+            foreach (var entry in customButtons)
+            {
+                SetButtonEnabled(entry.Key, !busy);
             }
             if (btnToggleUpdates != null)
             {
@@ -552,6 +649,111 @@ namespace AndroidSideloader
             }
 
             _ = await RunInTerminalAsync(command.Label, command.Args, command.FormatOutput);
+        }
+
+        // Runs a saved command through the same parser as Send; asks first if it matches a risky built-in
+        private async void CustomButton_Click(object sender, EventArgs e)
+        {
+            CustomQuickCommand command = customButtons.Find(entry => entry.Key == sender).Value;
+            if (busy || command == null)
+            {
+                return;
+            }
+
+            if (!ADB.ParseAdbCommandLine(command.Command, out List<string> adbArgs, out string parseError))
+            {
+                AppendTerminal((txtOutput.TextLength > 0 ? "\r\n" : "") + "> " + command.Command + "\r\n" + parseError);
+                return;
+            }
+
+            string confirm = QuickCommands.ConfirmForCustom(adbArgs);
+            if (confirm != null &&
+                FlexibleMessageBox.Show(this, confirm, command.Label, MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            {
+                return;
+            }
+
+            _ = await RunInTerminalAsync(command.Label, adbArgs);
+        }
+
+        private void CustomAdd_Click(object sender, EventArgs e)
+        {
+            if (settings.CustomQuickCommands.Length >= QuickCommands.MaxCustomCommands)
+            {
+                _ = FlexibleMessageBox.Show(this,
+                    $"You already have {QuickCommands.MaxCustomCommands} custom commands. Delete one to add another.",
+                    "Custom commands", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            using (var dialog = new CustomQuickCommandForm("Add Custom Command", "", txtCommand.Text.Trim()))
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK)
+                {
+                    return;
+                }
+                var list = new List<CustomQuickCommand>(settings.CustomQuickCommands)
+                {
+                    new CustomQuickCommand { Id = Guid.NewGuid().ToString("N"), Label = dialog.CommandLabel, Command = dialog.CommandText }
+                };
+                SaveCustomCommands(list);
+            }
+        }
+
+        private CustomQuickCommand CustomCommandFromMenu()
+        {
+            Control source = customMenu.SourceControl;
+            return customButtons.Find(entry => entry.Key == source).Value;
+        }
+
+        private void CustomEdit_Click(object sender, EventArgs e)
+        {
+            CustomQuickCommand command = CustomCommandFromMenu();
+            if (command == null)
+            {
+                return;
+            }
+
+            using (var dialog = new CustomQuickCommandForm("Edit Custom Command", command.Label, command.Command))
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK)
+                {
+                    return;
+                }
+                var list = new List<CustomQuickCommand>(settings.CustomQuickCommands);
+                int index = list.FindIndex(c => c.Id == command.Id);
+                if (index < 0)
+                {
+                    return;
+                }
+                list[index] = new CustomQuickCommand { Id = command.Id, Label = dialog.CommandLabel, Command = dialog.CommandText };
+                SaveCustomCommands(list);
+            }
+        }
+
+        private void CustomDelete_Click(object sender, EventArgs e)
+        {
+            CustomQuickCommand command = CustomCommandFromMenu();
+            if (command == null ||
+                FlexibleMessageBox.Show(this, $"Delete the custom command \"{command.Label}\"?\n\n{command.Command}",
+                    "Delete Custom Command", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                    MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            {
+                return;
+            }
+
+            var list = new List<CustomQuickCommand>(settings.CustomQuickCommands);
+            _ = list.RemoveAll(c => c.Id == command.Id);
+            SaveCustomCommands(list);
+        }
+
+        private void SaveCustomCommands(List<CustomQuickCommand> list)
+        {
+            settings.CustomQuickCommands = list.ToArray();
+            settings.Save();
+            BuildCustomRow();
+            Relayout();
         }
 
         private async void BtnToggleUpdates_Click(object sender, EventArgs e)
