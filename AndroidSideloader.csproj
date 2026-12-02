@@ -272,6 +272,7 @@
     <Compile Include="Utilities\DnsHelper.cs" />
     <Compile Include="Utilities\FileSystemUtilities.cs" />
     <Compile Include="Utilities\Logger.cs" />
+    <Compile Include="Utilities\MirrorGate.cs" />
     <Compile Include="Utilities\MirrorKeyProvider.cs" />
     <Compile Include="Utilities\Integrity.cs" />
     <Compile Include="Utilities\ProcessArgs.cs" />

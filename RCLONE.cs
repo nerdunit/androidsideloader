@@ -292,6 +292,12 @@ namespace AndroidSideloader
                 return new ProcessOutput("", "No internet");
             }
 
+            if (MirrorGate.IsBackedOff(out TimeSpan pausedFor))
+            {
+                _ = Logger.Log($"Public mirror is backed off for {pausedFor.TotalSeconds:0} s more; not running: {command}", LogLevel.WARNING);
+                return new ProcessOutput("Failed to fetch from public mirror.", MirrorGate.PausedMessage(pausedFor));
+            }
+
             ProcessOutput prcoutput = new ProcessOutput();
             string originalCommand = command;
             // Rclone output is unicode, else it will show garbage instead of unicode characters
@@ -316,9 +322,9 @@ namespace AndroidSideloader
             //set http source & args (key is short-lived; see MirrorKeyProvider)
             string apiKey = MirrorKeyProvider.GetApiKey();
             string baseUri = MirrorKeyProvider.GetBaseUri(MainForm.PublicConfigFile.BaseUri);
-            if (!MirrorKeyProvider.TryBuildRcloneArgs(apiKey, baseUri, out string mirrorArgs))
+            if (!MirrorKeyProvider.TryBuildRcloneArgs(apiKey, baseUri, out string mirrorArgs, out string argsError))
             {
-                return new ProcessOutput("Failed to fetch from public mirror.", "Failed to fetch from public mirror.\nThe mirror URL in public.json must start with https://");
+                return new ProcessOutput("Failed to fetch from public mirror.", "Failed to fetch from public mirror.\n" + argsError);
             }
             command += $" --http-url {baseUri} {mirrorArgs}";
             rclone.StartInfo.FileName = Path.Combine(Environment.CurrentDirectory, "rclone", "rclone.exe");
@@ -337,14 +343,47 @@ namespace AndroidSideloader
                 rclone.StartInfo.CreateNoWindow = false;
             }
             rclone.StartInfo.UseShellExecute = false;
-            _ = rclone.Start();
-            rclone.StandardInput.WriteLine(command);
-            rclone.StandardInput.Flush();
-            rclone.StandardInput.Close();
 
-            string output = rclone.StandardOutput.ReadToEnd();
-            string error = rclone.StandardError.ReadToEnd();
-            rclone.WaitForExit();
+            string output;
+            string error;
+            int exitCode;
+            using (IDisposable slot = MirrorGate.EnterProcessSlot())
+            {
+                if (slot == null)
+                {
+                    return new ProcessOutput("Failed to fetch from public mirror.", "Failed to fetch from public mirror.\nToo many public mirror requests are running; try again shortly.");
+                }
+
+                _ = rclone.Start();
+                rclone.StandardInput.WriteLine(command);
+                rclone.StandardInput.Flush();
+                rclone.StandardInput.Close();
+
+                output = rclone.StandardOutput.ReadToEnd();
+                error = rclone.StandardError.ReadToEnd();
+                rclone.WaitForExit();
+                exitCode = rclone.ExitCode;
+            }
+
+            // Back off after the mirror answered with an error. A 403 is retried once, and only with a new key.
+            if (MirrorKeyProvider.Is403(error))
+            {
+                if (!isRetry && MirrorKeyProvider.RefreshAfter403(apiKey))
+                {
+                    _ = Logger.Log("Retrying public mirror request with a new API key");
+                    return runRcloneCommand_PublicConfig(originalCommand, isRetry: true);
+                }
+                MirrorKeyProvider.MarkRejected(apiKey);
+                MirrorGate.ReportFailure("returned 403");
+            }
+            else if (MirrorGate.IsThrottleOrServerError(error))
+            {
+                MirrorGate.ReportFailure("returned 429 or a server error");
+            }
+            else if (exitCode == 0)
+            {
+                MirrorGate.ReportSuccess();
+            }
 
             if (error.Contains("There is not enough space"))
             {
@@ -362,12 +401,6 @@ namespace AndroidSideloader
             {
                 _ = Logger.Log(error, LogLevel.ERROR);
                 return new ProcessOutput("Failed to fetch from public mirror.", "Failed to fetch from public mirror.\nYou may have a running RCLONE Task!\nCheck your Task Manager, Sort by Network Usage, and kill the process Rsync for Cloud Storage/Rclone");
-            }
-            else if (!isRetry && MirrorKeyProvider.Is403(error) && MirrorKeyProvider.RefreshAfter403(apiKey))
-            {
-                // Mirror rejected the key: retry once with the freshly issued one.
-                _ = Logger.Log("Retrying public mirror request with a new API key");
-                return runRcloneCommand_PublicConfig(originalCommand, isRetry: true);
             }
             else if (error.Contains("400 Bad Request")
                 || error.Contains("cannot fetch token")

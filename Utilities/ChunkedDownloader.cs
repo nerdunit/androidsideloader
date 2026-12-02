@@ -61,30 +61,71 @@ namespace AndroidSideloader.Utilities
         public bool UpstreamAuthFailed => _upstreamAuthFailed;
         private volatile bool _upstreamAuthFailed;
 
+        /// <summary>True once the upstream mirror has answered 429 or a 5xx (seen in rclone's stderr).</summary>
+        public bool UpstreamThrottled => _upstreamThrottled;
+        private volatile bool _upstreamThrottled;
+
+        // Public mirror (public.json) rather than an rclone remote from download.config.
+        private readonly bool _isPublicMirror;
+        // Public mirror only: the MirrorGate slot held while this downloader's rclone proxy runs.
+        private IDisposable _mirrorSlot;
+        // Cancels the other in-flight files once the mirror has refused a request.
+        private CancellationTokenSource _abortCts;
+
+        private bool UpstreamRefused => _upstreamAuthFailed || _upstreamThrottled;
+
         /// <summary>
         /// Creates a ChunkedDownloader for public mirrors.
         /// Starts an rclone serve http proxy targeting the <c>:http:</c> backend.
-        /// Obtains the API key via <see cref="MirrorKeyProvider"/>, which may do network I/O —
-        /// construct it off the UI thread.
+        /// Obtains the API key via <see cref="MirrorKeyProvider"/>, which may do network I/O, and may wait
+        /// for a free <see cref="MirrorGate"/> slot — construct it off the UI thread.
+        /// Throws <see cref="InvalidOperationException"/> if the request must not be sent (see TryBuildRcloneArgs).
         /// </summary>
         public ChunkedDownloader(string baseUrl, string destinationDir)
         {
             _destinationDir = destinationDir;
             _settings = SettingsManager.Instance;
+            _isPublicMirror = true;
 
             var uri = new Uri(baseUrl.TrimEnd('/'));
             string baseOrigin = uri.GetLeftPart(UriPartial.Authority);
             string remotePath = uri.AbsolutePath.TrimStart('/');
 
             ApiKey = MirrorKeyProvider.GetApiKey();
-            if (!MirrorKeyProvider.TryBuildRcloneArgs(ApiKey, baseUrl, out string extraArgs))
-                throw new ArgumentException("The public mirror URL must be an https:// URL.", nameof(baseUrl));
+            if (!MirrorKeyProvider.TryBuildRcloneArgs(ApiKey, baseUrl, out string extraArgs, out string argsError))
+                throw new InvalidOperationException(argsError);
             string rcloneArgs = $"serve http \":http:/{remotePath}\" --http-url {baseOrigin} --addr 127.0.0.1:0 --read-only {extraArgs}";
 
-            _baseUrl = StartRcloneProxy(rcloneArgs, null);
+            _mirrorSlot = MirrorGate.EnterProcessSlot()
+                ?? throw new InvalidOperationException("Too many public mirror requests are running; try again shortly.");
+            try
+            {
+                _baseUrl = StartRcloneProxy(rcloneArgs, null);
+            }
+            catch
+            {
+                ReleaseMirrorSlot();
+                throw;
+            }
 
             _httpClient = new HttpClient();
             _httpClient.Timeout = TimeSpan.FromMinutes(30);
+        }
+
+        private void ReleaseMirrorSlot()
+        {
+            _mirrorSlot?.Dispose();
+            _mirrorSlot = null;
+        }
+
+        // Public mirror: once it refuses a request, retrying (or carrying on with other files) only adds
+        // more refused requests, so stop every transfer. Private remotes keep their normal retries.
+        private void AbortIfPublicMirror()
+        {
+            if (!_isPublicMirror)
+                return;
+            try { _abortCts?.Cancel(); }
+            catch (ObjectDisposedException) { }
         }
 
         /// <summary>
@@ -166,6 +207,12 @@ namespace AndroidSideloader.Utilities
                 if (MirrorKeyProvider.Is403(e.Data))
                 {
                     _upstreamAuthFailed = true;
+                    AbortIfPublicMirror();
+                }
+                else if (_isPublicMirror && MirrorGate.IsThrottleOrServerError(e.Data))
+                {
+                    _upstreamThrottled = true;
+                    AbortIfPublicMirror();
                 }
 
                 var match = ProxyPortRegex.Match(e.Data);
@@ -262,6 +309,9 @@ namespace AndroidSideloader.Utilities
             foreach (var file in files)
             {
                 ct.ThrowIfCancellationRequested();
+                // The mirror already refused a request: more HEADs would only be refused too.
+                if (_isPublicMirror && UpstreamRefused)
+                    break;
                 try
                 {
                     using (var request = new HttpRequestMessage(HttpMethod.Head, file.Url))
@@ -334,11 +384,21 @@ namespace AndroidSideloader.Utilities
             Action<DownloadProgressInfo> onProgress,
             CancellationToken ct)
         {
+            _abortCts?.Dispose();
+            _abortCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            CancellationToken userCt = ct;
+            ct = _abortCts.Token;
+            if (UpstreamRefused)
+                AbortIfPublicMirror();
+
             try
             {
                 Directory.CreateDirectory(_destinationDir);
 
                 var files = await ListRemoteFilesAsync(ct).ConfigureAwait(false);
+                if (_isPublicMirror && await RefusedAfterStderrFlushAsync(onlyIfAlreadySeen: true).ConfigureAwait(false))
+                    return MirrorRefusedOutput();
+
                 if (files.Count == 0)
                 {
                     if (await AuthFailedAfterStderrFlushAsync().ConfigureAwait(false))
@@ -443,6 +503,8 @@ namespace AndroidSideloader.Utilities
                 {
                     if (await AuthFailedAfterStderrFlushAsync().ConfigureAwait(false))
                         return MirrorAuthFailedOutput();
+                    if (_isPublicMirror && _upstreamThrottled)
+                        return MirrorRefusedOutput();
 
                     string combinedError = string.Join("\n", errors);
                     return new ProcessOutput("", combinedError);
@@ -464,6 +526,9 @@ namespace AndroidSideloader.Utilities
             }
             catch (OperationCanceledException)
             {
+                // Cancelled by the abort (mirror refused a request), not by the user.
+                if (!userCt.IsCancellationRequested && UpstreamRefused)
+                    return MirrorRefusedOutput();
                 return new ProcessOutput("", "Cancelled");
             }
             catch (HttpRequestException ex)
@@ -477,6 +542,10 @@ namespace AndroidSideloader.Utilities
                 if (await AuthFailedAfterStderrFlushAsync().ConfigureAwait(false))
                 {
                     return MirrorAuthFailedOutput();
+                }
+                if (_upstreamThrottled)
+                {
+                    return MirrorRefusedOutput();
                 }
                 if (msg.Contains("429") || msg.Contains("quota"))
                 {
@@ -504,10 +573,26 @@ namespace AndroidSideloader.Utilities
             return _upstreamAuthFailed;
         }
 
+        // Like AuthFailedAfterStderrFlushAsync, for 429/5xx as well. With onlyIfAlreadySeen it doesn't wait
+        // unless a refusal was already seen (used on the success path, where waiting would slow every download).
+        private async Task<bool> RefusedAfterStderrFlushAsync(bool onlyIfAlreadySeen = false)
+        {
+            if (!UpstreamRefused && !onlyIfAlreadySeen)
+                await Task.Delay(500).ConfigureAwait(false);
+            return UpstreamRefused;
+        }
+
         // Worded so MainForm's existing quota handling (mirror switch) takes over if a key refresh doesn't help.
         private static ProcessOutput MirrorAuthFailedOutput()
         {
             return new ProcessOutput("", "quota exceeded (mirror returned 403)");
+        }
+
+        private ProcessOutput MirrorRefusedOutput()
+        {
+            return _upstreamAuthFailed
+                ? MirrorAuthFailedOutput()
+                : new ProcessOutput("", "quota exceeded (mirror returned 429 or a server error)");
         }
 
         private async Task<string> DownloadFileParallelAsync(
@@ -552,6 +637,13 @@ namespace AndroidSideloader.Utilities
                 catch (Exception ex)
                 {
                     Logger.Log($"Download attempt {attempt + 1}/{MaxRetries + 1} failed for {file.Name}: {ex.Message}", LogLevel.WARNING);
+
+                    // Public mirror refused the request: no retries, and stop the other files too.
+                    if (_isPublicMirror && await RefusedAfterStderrFlushAsync().ConfigureAwait(false))
+                    {
+                        AbortIfPublicMirror();
+                        return $"Mirror refused {file.Name}: {ex.Message}";
+                    }
 
                     if (attempt >= MaxRetries)
                     {
@@ -662,6 +754,9 @@ namespace AndroidSideloader.Utilities
         {
             _httpClient?.Dispose();
             StopRcloneProxy();
+            ReleaseMirrorSlot();
+            _abortCts?.Dispose();
+            _abortCts = null;
         }
     }
 }

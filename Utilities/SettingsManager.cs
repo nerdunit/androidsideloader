@@ -144,6 +144,10 @@ namespace AndroidSideloader.Utilities
         // Public mirror key service (see MirrorKeyProvider)
         public string MirrorInstallId { get; set; } = string.Empty;  // random, generated once per install
         public string MirrorKeyCache { get; set; } = string.Empty;   // DPAPI-encrypted, CurrentUser scope
+        // Public mirror back-off after errors (see MirrorGate)
+        public DateTime MirrorBackoffUntil { get; set; }              // UTC; default = no back-off
+        public int MirrorBackoffLevel { get; set; } = 0;
+        public string MirrorBackoffConfigId { get; set; } = string.Empty;
 
         // Window state persistence
         public int WindowX { get; set; } = -1;
@@ -306,6 +310,9 @@ namespace AndroidSideloader.Utilities
             ConfigUrl = string.Empty;
             MirrorInstallId = string.Empty;
             MirrorKeyCache = string.Empty;
+            MirrorBackoffUntil = default(DateTime);
+            MirrorBackoffLevel = 0;
+            MirrorBackoffConfigId = string.Empty;
             WindowX = -1;
             WindowY = -1;
             WindowWidth = -1;

@@ -53,6 +53,9 @@ namespace AndroidSideloader.Utilities
         private static CachedKey _current;
         private static bool _cacheLoaded;
         private static bool _warnedNotConfigured;
+        private static bool _warnedNoKey;
+        // The mirror answered 404/405 at its key endpoint: it doesn't use keys, so requests go out without one.
+        private static bool _mirrorHasNoKeyEndpoint;
         private static string _dnsCheckedMirrorHost;
         private static DateTime _nextAttemptUtc = DateTime.MinValue;
 
@@ -78,6 +81,9 @@ namespace AndroidSideloader.Utilities
         /// <summary>True when both the client ID and build secret were embedded at build time.</summary>
         public static bool IsConfigured =>
             !string.IsNullOrWhiteSpace(_clientId) && !string.IsNullOrWhiteSpace(_buildSecret);
+
+        /// <summary>Fingerprint of the public.json in use, or null if none is loaded.</summary>
+        public static string ActiveConfigId => _activeConfig?.Id;
 
         /// <summary>
         /// True if <paramref name="value"/> is an absolute https URL with a host, and no user info,
@@ -155,28 +161,69 @@ namespace AndroidSideloader.Utilities
 
         /// <summary>
         /// Builds the rclone arguments for a public-mirror request to <paramref name="targetUrl"/>.
-        /// Returns false, and builds nothing, if the URL isn't a valid https URL: the request must then
-        /// not be sent at all, so the key never goes out over plain http.
+        /// Returns false, builds nothing and sets <paramref name="error"/> if the request must not be sent:
+        /// the URL isn't a valid https URL (so the key never goes out over plain http), or no key is
+        /// available for a mirror that needs one (the mirror would only answer 403).
         /// </summary>
-        public static bool TryBuildRcloneArgs(string apiKey, string targetUrl, out string args)
+        public static bool TryBuildRcloneArgs(string apiKey, string targetUrl, out string args, out string error)
         {
             args = null;
+            error = null;
             if (!IsValidMirrorUri(targetUrl, out _))
             {
                 Logger.Log($"Refusing public mirror request: the mirror URL must be an https:// URL ({targetUrl}).", LogLevel.ERROR);
+                error = "The mirror URL in public.json must start with https://";
                 return false;
             }
 
-            args = " --tpslimit 1.0 --tpslimit-burst 3";
+            if (string.IsNullOrWhiteSpace(apiKey) && IsKeyRequired())
+            {
+                lock (_lock)
+                {
+                    if (!_warnedNoKey)
+                    {
+                        _warnedNoKey = true;
+                        Logger.Log("No public mirror API key is available; not contacting the mirror.", LogLevel.WARNING);
+                    }
+                }
+                error = "No API key is available for the public mirror right now. Try again later.";
+                return false;
+            }
+
+            // One request at a time, one retry, so an error reaches the mirror once or twice, not in a burst.
+            args = " --tpslimit 1 --tpslimit-burst 1 --retries 1 --low-level-retries 2";
             if (!string.IsNullOrWhiteSpace(apiKey))
             {
                 args += $" --header \"X-API-Key: {apiKey}\"";
             }
-            else
-            {
-                Logger.Log("No public mirror API key is available; the mirror will reject requests.", LogLevel.WARNING);
-            }
             return true;
+        }
+
+        // A key is needed unless this build can't request one (no embedded credentials; the request then
+        // goes out without a key and the mirror decides) or the mirror said it has no key endpoint.
+        private static bool IsKeyRequired()
+        {
+            return IsConfigured && !_mirrorHasNoKeyEndpoint;
+        }
+
+        /// <summary>
+        /// Call after the mirror rejected <paramref name="rejectedKey"/> and no other key could be obtained.
+        /// Drops it from the cache, so the next launch asks the key service instead of reusing a known-bad key.
+        /// </summary>
+        public static void MarkRejected(string rejectedKey)
+        {
+            if (string.IsNullOrEmpty(rejectedKey))
+                return;
+            lock (_lock)
+            {
+                EnsureCacheLoaded();
+                if (_current != null && string.Equals(_current.ApiKey, rejectedKey, StringComparison.Ordinal))
+                {
+                    Logger.Log("Discarding the API key the public mirror rejected.");
+                    _current = null;
+                    ClearCache();
+                }
+            }
         }
 
         /// <summary>True if rclone/HTTP error text indicates the mirror answered 403.</summary>
@@ -248,9 +295,10 @@ namespace AndroidSideloader.Utilities
             {
                 if (_appliedConfigId != null)
                 {
-                    // A different mirror: the old throttle and DNS check belong to the old one.
+                    // A different mirror: the old throttle, DNS check and key-endpoint state belong to the old one.
                     _nextAttemptUtc = DateTime.MinValue;
                     _dnsCheckedMirrorHost = null;
+                    _mirrorHasNoKeyEndpoint = false;
                 }
                 _appliedConfigId = config.Id;
             }
@@ -295,6 +343,8 @@ namespace AndroidSideloader.Utilities
                     case FetchStatus.Success:
                         fresh.ConfigId = config.Id;
                         _current = fresh;
+                        _mirrorHasNoKeyEndpoint = false;
+                        _warnedNoKey = false;
                         // Guards against a tight loop if the local clock is ahead of the server's.
                         _nextAttemptUtc = now + MinRefreshInterval;
                         SaveCache(fresh);
@@ -319,8 +369,12 @@ namespace AndroidSideloader.Utilities
                         _nextAttemptUtc = now + wait;
                         return false;
 
-                    case FetchStatus.Rejected:
                     case FetchStatus.NoKeyService:
+                        _mirrorHasNoKeyEndpoint = true;
+                        _nextAttemptUtc = now + RejectedBackoff;
+                        return false;
+
+                    case FetchStatus.Rejected:
                         _nextAttemptUtc = now + RejectedBackoff;
                         return false;
 

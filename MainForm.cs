@@ -932,6 +932,11 @@ namespace AndroidSideloader
             changeTitlebarToDevice();
             UpdateStatusLabels();
 
+            if (UsingPublicConfig && !isOffline && MirrorGate.IsBackedOff(out _))
+            {
+                rookieStatusLabel.Text = "Public mirror paused after an error; showing the saved game list";
+            }
+
             // If the app launched with sideloading already disabled, the startup scan
             // above still ran CheckForDevice / listAppsBtn / UpdateQuestInfoPanel, so the
             // panel shows a device-info snapshot (device list, battery, installed apps,
@@ -3994,10 +3999,33 @@ namespace AndroidSideloader
             {
                 quotaTries++;
 
-                // If we've tried all remotes, show quota exceeded error
-                if (quotaTries > remotesList.Items.Count)
+                // While the public mirror is backed off after an error, don't switch back to it.
+                bool publicPaused = MirrorGate.IsBackedOff(out TimeSpan pausedFor);
+                int switchable = 0;
+                remotesList.Invoke((MethodInvoker)delegate
                 {
-                    ShowError_QuotaExceeded();
+                    foreach (object item in remotesList.Items)
+                    {
+                        if (!(publicPaused && item?.ToString() == "Public"))
+                            switchable++;
+                    }
+                });
+
+                // Only the paused public mirror is left, but the game list is loaded: stop and say why,
+                // instead of asking for another config or going offline.
+                if (switchable == 0 && SideloaderRCLONE.games.Count > 0)
+                {
+                    quotaTries--; // no mirror was tried
+                    _ = Logger.Log("Public mirror is backed off and there is no other mirror to switch to.", LogLevel.WARNING);
+                    this.Invoke(() => FlexibleMessageBox.Show(Program.form, MirrorGate.PausedMessage(pausedFor),
+                        "Public mirror paused", MessageBoxButtons.OK, MessageBoxIcon.Warning));
+                    return false;
+                }
+
+                // If we've tried all remotes, show quota exceeded error
+                if (quotaTries > remotesList.Items.Count || switchable == 0)
+                {
+                    ShowError_QuotaExceeded(switchable == 0 ? MirrorGate.PausedMessage(pausedFor) : null);
 
                     // If the user provided a new config, quotaTries was reset to 0 — let the caller retry
                     if (quotaTries == 0)
@@ -4016,8 +4044,14 @@ namespace AndroidSideloader
                         int count = remotesList.Items.Count;
                         if (count == 0) return;
 
-                        // Simple round-robin: move to next mirror
-                        int nextIndex = (remotesList.SelectedIndex + 1) % count;
+                        // Simple round-robin: move to the next mirror, skipping Public while it's backed off
+                        int nextIndex = remotesList.SelectedIndex;
+                        for (int step = 0; step < count; step++)
+                        {
+                            nextIndex = (nextIndex + 1) % count;
+                            if (!(publicPaused && remotesList.Items[nextIndex]?.ToString() == "Public"))
+                                break;
+                        }
                         remotesList.SelectedIndex = nextIndex;
 
                         string selected = remotesList.SelectedItem?.ToString();
@@ -4046,18 +4080,18 @@ namespace AndroidSideloader
             return success;
         }
 
-        private void ShowError_QuotaExceeded()
+        private void ShowError_QuotaExceeded(string message = null)
         {
             // Show the startup dialog so the user can reconfigure or go offline.
             // Use Invoke to ensure we're on the UI thread (SwitchMirrors may be
             // called from a background thread).
             if (this.InvokeRequired)
             {
-                this.Invoke(new Action(ShowError_QuotaExceeded));
+                this.Invoke(new Action(() => ShowError_QuotaExceeded(message)));
                 return;
             }
 
-            using (var startupDialog = new StartupDialog("Config server is not reachable — check URL and your connection"))
+            using (var startupDialog = new StartupDialog(message ?? "Config server is not reachable — check URL and your connection"))
             {
                 var dialogResult = startupDialog.ShowDialog(this);
 
@@ -4753,8 +4787,17 @@ namespace AndroidSideloader
                         ChunkedDownloader downloader;
                         if (UsingPublicConfig)
                         {
+                            // The retry with a new key (keyAttempt 1) is the one request allowed after a 403.
+                            if (keyAttempt == 0 && MirrorGate.IsBackedOff(out TimeSpan pausedFor))
+                            {
+                                _ = Logger.Log($"Public mirror is backed off for {pausedFor.TotalSeconds:0} s more; not downloading {gameName}", LogLevel.WARNING);
+                                gameDownloadOutput = new ProcessOutput("", MirrorGate.PausedMessage(pausedFor));
+                                break;
+                            }
+
                             string hashForUrl = gameNameHash;
                             string destinationDir = downloadDirectory;
+                            string refusal = null;
                             // Off the UI thread: fetching the API key may hit the network.
                             downloader = await Task.Run(() =>
                             {
@@ -4764,13 +4807,22 @@ namespace AndroidSideloader
                                 if (!MirrorKeyProvider.IsValidMirrorUri(chunkedUrl, out _))
                                 {
                                     _ = Logger.Log($"Refusing public mirror download: the mirror URL must be an https:// URL ({chunkedUrl})", LogLevel.ERROR);
+                                    refusal = "the public mirror URL in public.json must start with https://";
                                     return null;
                                 }
-                                return new ChunkedDownloader(chunkedUrl, destinationDir);
+                                try
+                                {
+                                    return new ChunkedDownloader(chunkedUrl, destinationDir);
+                                }
+                                catch (InvalidOperationException ex)
+                                {
+                                    refusal = ex.Message;
+                                    return null;
+                                }
                             }).ConfigureAwait(true);
                             if (downloader == null)
                             {
-                                gameDownloadOutput = new ProcessOutput("", "Download error: the public mirror URL in public.json must start with https://");
+                                gameDownloadOutput = new ProcessOutput("", "Download error: " + refusal);
                                 break;
                             }
                         }
@@ -4783,6 +4835,7 @@ namespace AndroidSideloader
                         }
 
                         bool mirrorRejectedKey;
+                        bool mirrorThrottled;
                         string rejectedKey;
                         using (downloader)
                         {
@@ -4813,6 +4866,7 @@ namespace AndroidSideloader
                                 cts.Token)).ConfigureAwait(true);
 
                             mirrorRejectedKey = UsingPublicConfig && downloader.UpstreamAuthFailed;
+                            mirrorThrottled = UsingPublicConfig && downloader.UpstreamThrottled;
                             rejectedKey = downloader.ApiKey;
                         }
 
@@ -4821,6 +4875,21 @@ namespace AndroidSideloader
                         {
                             _ = Logger.Log($"Public mirror rejected the API key; retrying {gameName} with a new key");
                             continue;
+                        }
+
+                        if (mirrorRejectedKey)
+                        {
+                            // Off the UI thread: the provider lock may be held by a key request.
+                            await Task.Run(() => MirrorKeyProvider.MarkRejected(rejectedKey)).ConfigureAwait(true);
+                            MirrorGate.ReportFailure("returned 403");
+                        }
+                        else if (mirrorThrottled)
+                        {
+                            MirrorGate.ReportFailure("returned 429 or a server error");
+                        }
+                        else if (UsingPublicConfig && string.IsNullOrEmpty(gameDownloadOutput.Error))
+                        {
+                            MirrorGate.ReportSuccess();
                         }
                         break;
                     }
@@ -10582,7 +10651,7 @@ function onYouTubeIframeAPIReady() {
             // Active Mirror
             string mirrorName = "None";
             if (UsingPublicConfig)
-                mirrorName = "Public";
+                mirrorName = MirrorGate.IsBackedOff(out _) ? "Public (paused)" : "Public";
             else if (remotesList.SelectedItem != null)
                 mirrorName = remotesList.SelectedItem.ToString();
             activeMirrorLabel.Text = $"Mirror: {mirrorName}";
