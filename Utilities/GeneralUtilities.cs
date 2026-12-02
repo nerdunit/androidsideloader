@@ -116,8 +116,25 @@ namespace AndroidSideloader.Utilities
         /// </summary>
         public static string GetApkPackageName(string apkPath)
         {
-            Match m = Regex.Match(GetApkBadging(apkPath), @"^package:\s+name='([^']+)'", RegexOptions.Multiline);
+            return ParseApkPackageName(GetApkBadging(apkPath));
+        }
+
+        /// <summary>
+        /// Package name from "aapt dump badging" output, or an empty string.
+        /// </summary>
+        public static string ParseApkPackageName(string badging)
+        {
+            Match m = Regex.Match(badging ?? string.Empty, @"^package:\s+name='([^']+)'", RegexOptions.Multiline);
             return m.Success ? m.Groups[1].Value : string.Empty;
+        }
+
+        /// <summary>
+        /// Version code from "aapt dump badging" output, or null if it can't be read.
+        /// </summary>
+        public static ulong? ParseApkVersionCode(string badging)
+        {
+            Match m = Regex.Match(badging ?? string.Empty, @"^package:[^\r\n]*\sversionCode='(\d+)'", RegexOptions.Multiline);
+            return m.Success && ulong.TryParse(m.Groups[1].Value, out ulong code) ? code : (ulong?)null;
         }
 
         /// <summary>

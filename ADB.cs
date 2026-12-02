@@ -628,6 +628,106 @@ namespace AndroidSideloader
             client.ExecuteRemoteCommand(command, device, receiver);
         }
 
+        // Install errors that mean the install really failed. These keep their own handling (e.g. the reinstall prompt).
+        internal static bool IsKnownInstallFailure(string message)
+        {
+            message = message ?? string.Empty;
+            string[] markers =
+            {
+                "INSTALL_FAILED_", "INSTALL_PARSE_FAILED_", "signatures do not match",
+                "INSUFFICIENT_STORAGE", "failed to install"
+            };
+            return markers.Any(m => message.IndexOf(m, StringComparison.OrdinalIgnoreCase) >= 0);
+        }
+
+        /// <summary>
+        /// Reads whether packageName is installed and at which version code, with an exact name match.
+        /// Returns false if the device couldn't be read or its pm doesn't report version codes.
+        /// </summary>
+        internal static bool TryReadInstalledVersion(string packageName, out bool installed, out ulong versionCode)
+        {
+            installed = false;
+            versionCode = 0;
+            if (!SafePaths.IsValidPackageName(packageName))
+            {
+                return false;
+            }
+
+            ProcessOutput result = RunAdbProcess(
+                ProcessArgs.Join(new[] { "shell", "pm list packages --show-versioncode " + packageName }),
+                null, true, out int exitCode);
+            if (exitCode != 0)
+            {
+                return false;
+            }
+
+            // pm filters by substring, so com.foo also lists com.foobar; look the name up exactly
+            string[] packages = MainForm.ParsePmPackageList(result.Output, out Dictionary<string, ulong> versions);
+            if (!packages.Contains(packageName, StringComparer.Ordinal))
+            {
+                return true; // not installed
+            }
+            if (versions == null || !versions.TryGetValue(packageName, out versionCode))
+            {
+                return false; // installed, version unknown
+            }
+            installed = true;
+            return true;
+        }
+
+        /// <summary>
+        /// Decides whether an install that threw actually worked: the device must now have the APK's
+        /// version code, and that must be new (the package was absent, or at another version, before).
+        /// Anything that couldn't be read counts as not installed.
+        /// </summary>
+        internal static bool IsInstallConfirmed(ulong? apkVersion,
+            bool beforeRead, bool beforeInstalled, ulong beforeVersion,
+            bool afterRead, bool afterInstalled, ulong afterVersion)
+        {
+            if (!apkVersion.HasValue || !beforeRead || !afterRead)
+            {
+                return false;
+            }
+            if (!afterInstalled || afterVersion != apkVersion.Value)
+            {
+                return false;
+            }
+            // Already at this version before the install: the device can't tell us whether it worked
+            return !(beforeInstalled && beforeVersion == apkVersion.Value);
+        }
+
+        private static bool CheckInstallOnDevice(string apkPath, string packageName,
+            bool beforeRead, bool beforeInstalled, ulong beforeVersion)
+        {
+            try
+            {
+                string badging = GeneralUtilities.GetApkBadging(apkPath);
+                string apkPackage = GeneralUtilities.ParseApkPackageName(badging);
+                ulong? apkVersion = GeneralUtilities.ParseApkVersionCode(badging);
+                if (!string.Equals(apkPackage, packageName, StringComparison.Ordinal))
+                {
+                    _ = Logger.Log($"Install check skipped: the APK's package '{apkPackage}' isn't '{packageName}'.", LogLevel.WARNING);
+                    return false;
+                }
+
+                bool afterRead = TryReadInstalledVersion(packageName, out bool afterInstalled, out ulong afterVersion);
+                bool confirmed = IsInstallConfirmed(apkVersion, beforeRead, beforeInstalled, beforeVersion,
+                    afterRead, afterInstalled, afterVersion);
+
+                string Describe(bool read, bool installed, ulong version) =>
+                    !read ? "unreadable" : installed ? $"v{version}" : "not installed";
+                _ = Logger.Log($"Install check for {packageName}: APK v{(apkVersion.HasValue ? apkVersion.Value.ToString() : "?")}, " +
+                               $"before {Describe(beforeRead, beforeInstalled, beforeVersion)}, " +
+                               $"after {Describe(afterRead, afterInstalled, afterVersion)} -> {(confirmed ? "installed" : "not confirmed")}");
+                return confirmed;
+            }
+            catch (Exception ex)
+            {
+                _ = Logger.Log($"Install check failed: {ex.Message}", LogLevel.WARNING);
+                return false;
+            }
+        }
+
         // Copies and installs an APK with real-time progress reporting using AdvancedSharpAdbClient
         public static async Task<ProcessOutput> SideloadWithProgressAsync(
             string path,
@@ -638,6 +738,11 @@ namespace AndroidSideloader
         {
             statusCallback?.Invoke("Installing APK...");
             progressCallback?.Invoke(0, null);
+
+            // The package's state before the install, so an unclear install error can be checked against the device
+            bool canCheckDevice = SafePaths.IsValidPackageName(packagename);
+            bool beforeRead = false, beforeInstalled = false;
+            ulong beforeVersion = 0;
 
             try
             {
@@ -729,6 +834,12 @@ namespace AndroidSideloader
 
                 await Task.Run(() =>
                 {
+                    if (canCheckDevice)
+                    {
+                        beforeRead = TryReadInstalledVersion(packagename, out bool installed, out ulong version);
+                        beforeInstalled = installed;
+                        beforeVersion = version;
+                    }
                     packageManager.InstallPackage(path, installProgress);
                 });
 
@@ -740,6 +851,21 @@ namespace AndroidSideloader
             catch (Exception ex)
             {
                 Logger.Log($"SideloadWithProgressAsync error: {ex.Message}", LogLevel.ERROR);
+
+                // AdvancedSharpAdbClient throws "An unknown error occurred." when it can't parse pm's answer,
+                // even when the install worked. For such unclear errors, ask the device what's installed now.
+                if (canCheckDevice && !IsKnownInstallFailure(ex.Message))
+                {
+                    bool installedOk = await Task.Run(() =>
+                        CheckInstallOnDevice(path, packagename, beforeRead, beforeInstalled, beforeVersion));
+                    if (installedOk)
+                    {
+                        Logger.Log($"{gameName}: install reported '{ex.Message}', but the device has the new version installed; treating it as a success.", LogLevel.WARNING);
+                        progressCallback?.Invoke(100, null);
+                        statusCallback?.Invoke("");
+                        return new ProcessOutput($"{gameName}: Success (verified on device)\n");
+                    }
+                }
 
                 // Signature mismatches and version downgrades can be fixed by reinstalling
                 bool isReinstallEligible = ex.Message.Contains("signatures do not match") ||
