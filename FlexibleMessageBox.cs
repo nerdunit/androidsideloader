@@ -72,6 +72,15 @@ namespace JR.Utils.GUI.Forms
             return FlexibleMessageBoxForm.Show(owner, text, caption, buttons, icon, defaultButton);
         }
 
+        /// <summary>
+        /// Shows a two-button dialog with caller-supplied button labels (use '&amp;' for a mnemonic).
+        /// Returns <see cref="DialogResult.Yes"/> for the first button and <see cref="DialogResult.No"/> for the second.
+        /// </summary>
+        public static DialogResult Show(IWin32Window owner, string text, string caption, string yesText, string noText, MessageBoxDefaultButton defaultButton)
+        {
+            return FlexibleMessageBoxForm.Show(owner, text, caption, MessageBoxButtons.YesNo, MessageBoxIcon.None, defaultButton, yesText, noText);
+        }
+
         #endregion
 
         #region Internal form class
@@ -824,7 +833,7 @@ namespace JR.Utils.GUI.Forms
 
             #region Public show function
 
-            public static DialogResult Show(IWin32Window owner, string text, string caption, MessageBoxButtons buttons, MessageBoxIcon icon, MessageBoxDefaultButton defaultButton)
+            public static DialogResult Show(IWin32Window owner, string text, string caption, MessageBoxButtons buttons, MessageBoxIcon icon, MessageBoxDefaultButton defaultButton, string yesText = null, string noText = null)
             {
                 FlexibleMessageBoxForm flexibleMessageBoxForm = new FlexibleMessageBoxForm
                 {
@@ -836,6 +845,13 @@ namespace JR.Utils.GUI.Forms
                 flexibleMessageBoxForm.titleLabel.Text = caption;
 
                 SetDialogButtons(flexibleMessageBoxForm, buttons, defaultButton);
+                if (buttons == MessageBoxButtons.YesNo)
+                {
+                    if (!string.IsNullOrEmpty(yesText))
+                        flexibleMessageBoxForm.button2.Text = yesText;
+                    if (!string.IsNullOrEmpty(noText))
+                        flexibleMessageBoxForm.button3.Text = noText;
+                }
                 SetDialogIcon(flexibleMessageBoxForm, icon);
 
                 flexibleMessageBoxForm.Font = FONT;

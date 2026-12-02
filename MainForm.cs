@@ -4854,10 +4854,11 @@ namespace AndroidSideloader
                     changeTitle("Keep game files?");
                     try
                     {
-                        DialogResult res = FlexibleMessageBox.Show(
-                            $"{cancelledGame} download was cancelled. Do you want to delete the partial files?\n\nClick NO to keep the files if you wish to resume your download later.",
-                            "Delete Temporary Files?", MessageBoxButtons.YesNo);
+                        DialogResult res = FlexibleMessageBox.Show(Program.form,
+                            $"{cancelledGame} download was cancelled.\n\nKeep the downloaded files to resume later, or delete them?",
+                            "Download cancelled", "&Delete", "&Keep", MessageBoxDefaultButton.Button2);
 
+                        // Yes = "Delete" (first button); "Keep" is the default.
                         if (res == DialogResult.Yes)
                         {
                             changeTitle("Deleting game files...");
