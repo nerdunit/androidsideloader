@@ -1,6 +1,9 @@
-﻿using System;
+﻿using AndroidSideloader.Utilities;
+using JR.Utils.GUI.Forms;
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
 using System.Drawing;
-using System.Drawing.Drawing2D;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -8,14 +11,33 @@ namespace AndroidSideloader
 {
     public partial class AdbCommandForm : Form
     {
-        public string Command { get; private set; }
-        public bool ToggleUpdatesClicked { get; private set; }
-        // State read when the window opened: true = updates disabled, false = enabled, null = unknown
-        public bool? UpdatesDisabled { get; private set; }
+        private const int FormWidth = 720;
+        private const int SideMargin = 24;
+        private const int SendWidth = 150;
+        private const int TerminalHeaderTop = 116;
+        private const int TerminalHeight = 220;
+        private const int CategoryColumnWidth = 110;
+        private const int QuickButtonHeight = 26;
+        private const int QuickButtonGap = 6;
+
+        private static readonly SettingsManager settings = SettingsManager.Instance;
+        private static readonly Color DimText = Color.FromArgb(120, 120, 120);
+
+        private readonly List<KeyValuePair<RoundButton, QuickCommand>> quickButtons = new List<KeyValuePair<RoundButton, QuickCommand>>();
+        private RoundButton btnToggleUpdates;
+        private bool? hasDevice;        // null until the device check finishes
+        private bool? updatesDisabled;  // true = OS updates disabled, false = enabled, null = unknown
+        private bool busy;              // a command is running
+        // Section state is kept here: Control.Visible reads false until the form is shown
+        private bool terminalOpen;
+        private bool quickOpen;
 
         public AdbCommandForm()
         {
             InitializeComponent();
+            BuildQuickCommands();
+            quickOpen = settings.AdbQuickCommandsExpanded;
+            Relayout();
 
             // Use same icon as the executable
             this.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
@@ -24,18 +46,28 @@ namespace AndroidSideloader
 
         private void InitializeComponent()
         {
+            this.components = new Container();
+            this.toolTip = new ToolTip(this.components);
             this.lblTitle = new Label();
             this.txtCommand = new TextBox();
             this.btnSend = new RoundButton();
-            this.btnToggleUpdates = new RoundButton();
             this.btnClose = new RoundButton();
             this.separator = new Panel();
             this.lblHint = new Label();
-            this.lblUpdateStatus = new Label();
+            this.lnkTerminal = new LinkLabel();
+            this.lnkClear = new LinkLabel();
+            this.txtOutput = new TextBox();
+            this.lnkQuick = new LinkLabel();
+            this.pnlQuick = new Panel();
             this.SuspendLayout();
-            // 
+            //
+            // toolTip
+            //
+            this.toolTip.AutoPopDelay = 15000;
+            this.toolTip.InitialDelay = 400;
+            //
             // lblTitle
-            // 
+            //
             this.lblTitle.AutoSize = true;
             this.lblTitle.Font = new Font("Segoe UI", 11F, FontStyle.Bold);
             this.lblTitle.ForeColor = Color.FromArgb(93, 203, 173);
@@ -44,45 +76,24 @@ namespace AndroidSideloader
             this.lblTitle.Size = new Size(140, 20);
             this.lblTitle.TabIndex = 0;
             this.lblTitle.Text = "Run ADB Command";
-            // 
+            //
             // txtCommand
-            // 
+            //
             this.txtCommand.BackColor = Color.FromArgb(40, 44, 52);
             this.txtCommand.BorderStyle = BorderStyle.FixedSingle;
             this.txtCommand.Font = new Font("Consolas", 10F);
             this.txtCommand.ForeColor = Color.White;
-            this.txtCommand.Location = new Point(24, 50);
+            this.txtCommand.Location = new Point(SideMargin, 50);
             this.txtCommand.Name = "txtCommand";
-            this.txtCommand.Size = new Size(292, 23);
+            this.txtCommand.Size = new Size(FormWidth - 2 * SideMargin - SendWidth - 10, 23);
             this.txtCommand.TabIndex = 1;
-            this.txtCommand.KeyPress += TxtCommand_KeyPress;
-            // 
-            // lblHint
-            // 
-            this.lblHint.AutoSize = true;
-            this.lblHint.Font = new Font("Segoe UI", 8F);
-            this.lblHint.ForeColor = Color.FromArgb(120, 120, 120);
-            this.lblHint.Location = new Point(24, 78);
-            this.lblHint.Name = "lblHint";
-            this.lblHint.Size = new Size(200, 13);
-            this.lblHint.TabIndex = 2;
-            this.lblHint.Text = "Start with \"adb\", e.g. adb shell pm list packages";
-            // 
-            // separator
-            // 
-            this.separator.BackColor = Color.FromArgb(50, 55, 65);
-            this.separator.Location = new Point(20, 105);
-            this.separator.Name = "separator";
-            this.separator.Size = new Size(300, 1);
-            this.separator.TabIndex = 3;
-            // 
+            //
             // btnSend
-            // 
+            //
             this.btnSend.Active1 = Color.FromArgb(113, 223, 193);
             this.btnSend.Active2 = Color.FromArgb(113, 223, 193);
             this.btnSend.BackColor = Color.Transparent;
             this.btnSend.Cursor = Cursors.Hand;
-            this.btnSend.DialogResult = DialogResult.OK;
             this.btnSend.Disabled1 = Color.FromArgb(32, 35, 45);
             this.btnSend.Disabled2 = Color.FromArgb(25, 28, 35);
             this.btnSend.DisabledStrokeColor = Color.FromArgb(50, 55, 65);
@@ -90,56 +101,88 @@ namespace AndroidSideloader
             this.btnSend.ForeColor = Color.FromArgb(20, 24, 29);
             this.btnSend.Inactive1 = Color.FromArgb(93, 203, 173);
             this.btnSend.Inactive2 = Color.FromArgb(93, 203, 173);
-            this.btnSend.Location = new Point(24, 120);
+            this.btnSend.Location = new Point(FormWidth - SideMargin - SendWidth, 47);
             this.btnSend.Name = "btnSend";
             this.btnSend.Radius = 5;
-            this.btnSend.Size = new Size(140, 30);
+            this.btnSend.Size = new Size(SendWidth, 29);
             this.btnSend.Stroke = false;
             this.btnSend.StrokeColor = Color.FromArgb(93, 203, 173);
-            this.btnSend.TabIndex = 4;
+            this.btnSend.TabIndex = 2;
             this.btnSend.Text = "SEND COMMAND";
             this.btnSend.Transparency = false;
             this.btnSend.Click += BtnSend_Click;
-            // 
-            // btnToggleUpdates
-            // 
-            this.btnToggleUpdates.Active1 = Color.FromArgb(50, 55, 65);
-            this.btnToggleUpdates.Active2 = Color.FromArgb(50, 55, 65);
-            this.btnToggleUpdates.BackColor = Color.Transparent;
-            this.btnToggleUpdates.Cursor = Cursors.Hand;
-            this.btnToggleUpdates.DialogResult = DialogResult.None;
-            this.btnToggleUpdates.Disabled1 = Color.FromArgb(32, 35, 45);
-            this.btnToggleUpdates.Disabled2 = Color.FromArgb(25, 28, 35);
-            this.btnToggleUpdates.DisabledStrokeColor = Color.FromArgb(50, 55, 65);
-            this.btnToggleUpdates.Font = new Font("Segoe UI", 9F);
-            this.btnToggleUpdates.ForeColor = Color.FromArgb(120, 120, 120);
-            this.btnToggleUpdates.Inactive1 = Color.FromArgb(40, 44, 52);
-            this.btnToggleUpdates.Inactive2 = Color.FromArgb(40, 44, 52);
-            this.btnToggleUpdates.Location = new Point(176, 120);
-            this.btnToggleUpdates.Name = "btnToggleUpdates";
-            this.btnToggleUpdates.Radius = 5;
-            this.btnToggleUpdates.Size = new Size(140, 30);
-            this.btnToggleUpdates.Stroke = true;
-            this.btnToggleUpdates.StrokeColor = Color.FromArgb(60, 65, 75);
-            this.btnToggleUpdates.TabIndex = 5;
-            this.btnToggleUpdates.Text = "Checking…";
-            this.btnToggleUpdates.Enabled = false;
-            this.btnToggleUpdates.Transparency = false;
-            this.btnToggleUpdates.Click += BtnToggleUpdates_Click;
-            // 
-            // lblUpdateStatus
-            // 
-            this.lblUpdateStatus.Font = new Font("Segoe UI", 8F);
-            this.lblUpdateStatus.ForeColor = Color.FromArgb(120, 120, 120);
-            this.lblUpdateStatus.Location = new Point(24, 154);
-            this.lblUpdateStatus.Name = "lblUpdateStatus";
-            this.lblUpdateStatus.Size = new Size(292, 15);
-            this.lblUpdateStatus.TabIndex = 6;
-            this.lblUpdateStatus.Text = "OS updates: checking…";
-            this.lblUpdateStatus.TextAlign = ContentAlignment.MiddleRight;
-            // 
+            //
+            // lblHint
+            //
+            this.lblHint.AutoSize = true;
+            this.lblHint.Font = new Font("Segoe UI", 8F);
+            this.lblHint.ForeColor = DimText;
+            this.lblHint.Location = new Point(SideMargin, 78);
+            this.lblHint.Name = "lblHint";
+            this.lblHint.Size = new Size(200, 13);
+            this.lblHint.TabIndex = 3;
+            this.lblHint.Text = "Start with \"adb\", e.g. adb shell pm list packages";
+            //
+            // separator
+            //
+            this.separator.BackColor = Color.FromArgb(50, 55, 65);
+            this.separator.Location = new Point(20, 105);
+            this.separator.Name = "separator";
+            this.separator.Size = new Size(FormWidth - 40, 1);
+            this.separator.TabIndex = 4;
+            //
+            // lnkTerminal
+            //
+            StyleSectionLink(this.lnkTerminal);
+            this.lnkTerminal.Location = new Point(20, TerminalHeaderTop);
+            this.lnkTerminal.Name = "lnkTerminal";
+            this.lnkTerminal.TabIndex = 5;
+            this.lnkTerminal.LinkClicked += LnkTerminal_LinkClicked;
+            //
+            // lnkClear
+            //
+            StyleSectionLink(this.lnkClear);
+            this.lnkClear.Font = new Font("Segoe UI", 8F);
+            this.lnkClear.LinkColor = DimText;
+            this.lnkClear.Name = "lnkClear";
+            this.lnkClear.TabIndex = 6;
+            this.lnkClear.Text = "Clear";
+            this.lnkClear.LinkClicked += (s, e) => txtOutput.Clear();
+            //
+            // txtOutput
+            //
+            this.txtOutput.BackColor = Color.FromArgb(12, 14, 18);
+            this.txtOutput.BorderStyle = BorderStyle.FixedSingle;
+            this.txtOutput.Font = new Font("Consolas", 9F);
+            this.txtOutput.ForeColor = Color.FromArgb(210, 215, 220);
+            this.txtOutput.Location = new Point(SideMargin, TerminalHeaderTop + 24);
+            this.txtOutput.MaxLength = 0;
+            this.txtOutput.Multiline = true;
+            this.txtOutput.Name = "txtOutput";
+            this.txtOutput.ReadOnly = true;
+            this.txtOutput.ScrollBars = ScrollBars.Vertical;
+            this.txtOutput.Size = new Size(FormWidth - 2 * SideMargin, TerminalHeight);
+            this.txtOutput.TabIndex = 7;
+            this.txtOutput.Visible = false;
+            this.txtOutput.WordWrap = true;
+            //
+            // lnkQuick
+            //
+            StyleSectionLink(this.lnkQuick);
+            this.lnkQuick.Name = "lnkQuick";
+            this.lnkQuick.TabIndex = 8;
+            this.lnkQuick.LinkClicked += LnkQuick_LinkClicked;
+            //
+            // pnlQuick
+            //
+            this.pnlQuick.BackColor = Color.Transparent;
+            this.pnlQuick.Location = new Point(SideMargin, 0);
+            this.pnlQuick.Name = "pnlQuick";
+            this.pnlQuick.Size = new Size(FormWidth - 2 * SideMargin, 0);
+            this.pnlQuick.TabIndex = 9;
+            //
             // btnClose
-            // 
+            //
             this.btnClose.Active1 = Color.FromArgb(60, 65, 75);
             this.btnClose.Active2 = Color.FromArgb(60, 65, 75);
             this.btnClose.BackColor = Color.Transparent;
@@ -152,32 +195,35 @@ namespace AndroidSideloader
             this.btnClose.ForeColor = Color.White;
             this.btnClose.Inactive1 = Color.FromArgb(50, 55, 65);
             this.btnClose.Inactive2 = Color.FromArgb(50, 55, 65);
-            this.btnClose.Location = new Point(24, 178);
+            this.btnClose.Location = new Point(SideMargin, 0);
             this.btnClose.Name = "btnClose";
             this.btnClose.Radius = 5;
-            this.btnClose.Size = new Size(292, 30);
+            this.btnClose.Size = new Size(FormWidth - 2 * SideMargin, 30);
             this.btnClose.Stroke = true;
             this.btnClose.StrokeColor = Color.FromArgb(74, 74, 74);
-            this.btnClose.TabIndex = 7;
+            this.btnClose.TabIndex = 10;
             this.btnClose.Text = "Close";
             this.btnClose.Transparency = false;
             this.btnClose.Click += BtnClose_Click;
-            // 
+            //
             // AdbCommandForm
-            // 
+            //
             this.AcceptButton = this.btnSend;
             this.AutoScaleDimensions = new SizeF(6F, 13F);
             this.AutoScaleMode = AutoScaleMode.Font;
             this.BackColor = Color.FromArgb(20, 24, 29);
             this.CancelButton = this.btnClose;
-            this.ClientSize = new Size(340, 228);
+            this.ClientSize = new Size(FormWidth, 250);
             this.Controls.Add(this.lblTitle);
             this.Controls.Add(this.txtCommand);
+            this.Controls.Add(this.btnSend);
             this.Controls.Add(this.lblHint);
             this.Controls.Add(this.separator);
-            this.Controls.Add(this.btnSend);
-            this.Controls.Add(this.btnToggleUpdates);
-            this.Controls.Add(this.lblUpdateStatus);
+            this.Controls.Add(this.lnkTerminal);
+            this.Controls.Add(this.lnkClear);
+            this.Controls.Add(this.txtOutput);
+            this.Controls.Add(this.lnkQuick);
+            this.Controls.Add(this.pnlQuick);
             this.Controls.Add(this.btnClose);
             this.FormBorderStyle = FormBorderStyle.FixedSingle;
             this.MaximizeBox = false;
@@ -191,74 +237,371 @@ namespace AndroidSideloader
             this.PerformLayout();
         }
 
+        private static void StyleSectionLink(LinkLabel link)
+        {
+            link.ActiveLinkColor = Color.FromArgb(113, 223, 193);
+            link.AutoSize = true;
+            link.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
+            link.LinkBehavior = LinkBehavior.HoverUnderline;
+            link.LinkColor = Color.FromArgb(93, 203, 173);
+            link.TabStop = true;
+        }
+
+        private static RoundButton NewQuickButton(string text, Font font, int x, int y, int width, int tabIndex)
+        {
+            return new RoundButton
+            {
+                Active1 = Color.FromArgb(50, 55, 65),
+                Active2 = Color.FromArgb(50, 55, 65),
+                BackColor = Color.Transparent,
+                Cursor = Cursors.Hand,
+                Disabled1 = Color.FromArgb(32, 35, 45),
+                Disabled2 = Color.FromArgb(25, 28, 35),
+                DisabledStrokeColor = Color.FromArgb(50, 55, 65),
+                Enabled = false,
+                Font = font,
+                ForeColor = DimText,
+                Inactive1 = Color.FromArgb(40, 44, 52),
+                Inactive2 = Color.FromArgb(40, 44, 52),
+                Location = new Point(x, y),
+                Radius = 5,
+                Size = new Size(width, QuickButtonHeight),
+                Stroke = true,
+                StrokeColor = Color.FromArgb(60, 65, 75),
+                TabIndex = tabIndex,
+                TabStop = true,
+                Text = text,
+                Transparency = false,
+            };
+        }
+
+        // One row per category: its name on the left, its buttons wrapping to the right.
+        // The OS-updates toggle leads the UPDATES row.
+        private void BuildQuickCommands()
+        {
+            pnlQuick.SuspendLayout();
+            int buttonsLeft = CategoryColumnWidth;
+            int buttonsRight = pnlQuick.Width;
+            int y = 0;
+            int x = buttonsLeft;
+            int tabIndex = 0;
+            string currentCategory = null;
+            var buttonFont = new Font("Segoe UI", 8F, FontStyle.Bold);
+            var categoryFont = new Font("Segoe UI", 7.5F, FontStyle.Bold);
+
+            // Places a button of the given width, wrapping to a new row when it doesn't fit
+            Point NextSlot(int width)
+            {
+                if (x > buttonsLeft && x + width > buttonsRight)
+                {
+                    x = buttonsLeft;
+                    y += QuickButtonHeight + QuickButtonGap;
+                }
+                var slot = new Point(x, y);
+                x += width + QuickButtonGap;
+                return slot;
+            }
+
+            foreach (QuickCommand command in QuickCommands.All)
+            {
+                if (command.Category != currentCategory)
+                {
+                    if (currentCategory != null)
+                    {
+                        y += QuickButtonHeight + QuickButtonGap + 4;
+                    }
+                    currentCategory = command.Category;
+                    x = buttonsLeft;
+
+                    pnlQuick.Controls.Add(new Label
+                    {
+                        AutoSize = false,
+                        Font = categoryFont,
+                        ForeColor = DimText,
+                        Location = new Point(0, y),
+                        Size = new Size(CategoryColumnWidth - 8, QuickButtonHeight),
+                        Text = command.Category,
+                        TextAlign = ContentAlignment.MiddleLeft,
+                    });
+
+                    if (command.Category == "UPDATES")
+                    {
+                        int toggleWidth = 18 + Math.Max(
+                            TextRenderer.MeasureText("OS UPDATES: CHECKING…", buttonFont).Width,
+                            TextRenderer.MeasureText("DISABLE OS UPDATES", buttonFont).Width);
+                        btnToggleUpdates = NewQuickButton("OS UPDATES: CHECKING…", buttonFont, 0, 0, toggleWidth, tabIndex++);
+                        btnToggleUpdates.Location = NextSlot(toggleWidth);
+                        btnToggleUpdates.Click += BtnToggleUpdates_Click;
+                        toolTip.SetToolTip(btnToggleUpdates, "Checking whether OS updates are on…");
+                        pnlQuick.Controls.Add(btnToggleUpdates);
+                    }
+                }
+
+                int width = Math.Max(56, TextRenderer.MeasureText(command.Label, buttonFont).Width + 18);
+                Point location = NextSlot(width);
+                RoundButton button = NewQuickButton(command.Label, buttonFont, location.X, location.Y, width, tabIndex++);
+                toolTip.SetToolTip(button, command.Tooltip + "\n\nadb " + ProcessArgs.Join(command.Args));
+                button.Click += QuickButton_Click;
+                quickButtons.Add(new KeyValuePair<RoundButton, QuickCommand>(button, command));
+                pnlQuick.Controls.Add(button);
+            }
+
+            pnlQuick.Height = y + QuickButtonHeight;
+            pnlQuick.ResumeLayout(false);
+            UpdateButtons();
+        }
+
+        // Stacks the terminal and quick-command sections and sizes the window to fit
+        private void Relayout()
+        {
+            SuspendLayout();
+            txtOutput.Visible = terminalOpen;
+            pnlQuick.Visible = quickOpen;
+            lnkTerminal.Text = (terminalOpen ? "▾" : "▸") + " TERMINAL";
+            lnkClear.Visible = terminalOpen;
+            lnkClear.Location = new Point(FormWidth - SideMargin - lnkClear.PreferredWidth, TerminalHeaderTop + 2);
+
+            int y = TerminalHeaderTop + 24;
+            if (terminalOpen)
+            {
+                txtOutput.Top = y;
+                y += txtOutput.Height + 10;
+            }
+
+            lnkQuick.Text = (quickOpen ? "▾" : "▸") + " QUICK COMMANDS";
+            lnkQuick.Location = new Point(20, y);
+            y += 26;
+            if (quickOpen)
+            {
+                pnlQuick.Top = y;
+                y += pnlQuick.Height + 14;
+            }
+            else
+            {
+                y += 4;
+            }
+
+            btnClose.Top = y;
+            ClientSize = new Size(FormWidth, y + btnClose.Height + 20);
+            ResumeLayout(false);
+
+            // Growing the window must not push it off the bottom of the screen
+            if (IsHandleCreated)
+            {
+                Rectangle area = Screen.FromControl(this).WorkingArea;
+                if (Bottom > area.Bottom)
+                {
+                    Top = Math.Max(area.Top, area.Bottom - Height);
+                }
+            }
+        }
+
+        private void LnkTerminal_LinkClicked(object sender, LinkLabelLinkClickedEventArgs e)
+        {
+            terminalOpen = !terminalOpen;
+            Relayout();
+        }
+
+        private void LnkQuick_LinkClicked(object sender, LinkLabelLinkClickedEventArgs e)
+        {
+            quickOpen = !quickOpen;
+            Relayout();
+            settings.AdbQuickCommandsExpanded = quickOpen;
+            settings.Save();
+        }
+
         private async void AdbCommandForm_Load(object sender, EventArgs e)
         {
             txtCommand.Focus();
 
             bool? disabled = await Task.Run(() => ADB.AreOsUpdatesDisabled());
-            if (IsDisposed || !IsHandleCreated)
+            if (IsDisposed)
             {
                 return;
             }
-
-            UpdatesDisabled = disabled;
-            if (disabled == null)
-            {
-                lblUpdateStatus.Text = "OS updates: unknown (no device)";
-                btnToggleUpdates.Text = "Toggle OS Updates";
-                btnToggleUpdates.Enabled = false;
-                return;
-            }
-
-            lblUpdateStatus.Text = disabled.Value ? "OS updates: Off" : "OS updates: On";
-            btnToggleUpdates.Text = disabled.Value ? "Enable OS Updates" : "Disable OS Updates";
-            btnToggleUpdates.Enabled = true;
-            btnToggleUpdates.ForeColor = Color.White;
+            hasDevice = disabled != null;
+            SetUpdatesState(disabled);
         }
 
-        private void TxtCommand_KeyPress(object sender, KeyPressEventArgs e)
+        private void SetUpdatesState(bool? disabled)
         {
-            if (e.KeyChar == (char)Keys.Enter)
-            {
-                e.Handled = true;
-                BtnSend_Click(sender, e);
-            }
-            else if (e.KeyChar == (char)Keys.Escape)
-            {
-                e.Handled = true;
-                this.DialogResult = DialogResult.Cancel;
-                this.Close();
-            }
+            updatesDisabled = disabled;
+            btnToggleUpdates.Text = disabled == null ? "OS UPDATES: UNKNOWN"
+                : disabled.Value ? "ENABLE OS UPDATES" : "DISABLE OS UPDATES";
+            toolTip.SetToolTip(btnToggleUpdates, disabled == null
+                ? "OS update state unknown (no device)."
+                : $"OS updates are currently {(disabled.Value ? "Off" : "On")}.\n\n" +
+                  $"Toggles {ADB.OsUpdaterPackage} with pm {(disabled.Value ? "enable" : "disable-user")}.");
+            UpdateButtons();
         }
 
-        private void BtnSend_Click(object sender, EventArgs e)
+        // Device commands are disabled without a headset, and every command is disabled while one runs
+        private void UpdateButtons()
         {
-            if (string.IsNullOrWhiteSpace(txtCommand.Text))
+            foreach (var entry in quickButtons)
+            {
+                SetButtonEnabled(entry.Key, !busy && (!entry.Value.NeedsDevice || hasDevice == true));
+            }
+            if (btnToggleUpdates != null)
+            {
+                SetButtonEnabled(btnToggleUpdates, !busy && updatesDisabled != null);
+            }
+            btnSend.Enabled = !busy;
+        }
+
+        private static void SetButtonEnabled(RoundButton button, bool enabled)
+        {
+            button.Enabled = enabled;
+            button.ForeColor = enabled ? Color.White : DimText;
+        }
+
+        private void AppendTerminal(string text)
+        {
+            if (!terminalOpen)
+            {
+                terminalOpen = true;
+                Relayout();
+            }
+            string normalized = (text ?? "").Replace("\r\n", "\n").Replace("\n", "\r\n");
+            txtOutput.AppendText(normalized + "\r\n");
+        }
+
+        /// <summary>
+        /// Runs adb off the UI thread and prints the command and its output in the terminal.
+        /// Returns null if the window was closed while it ran.
+        /// </summary>
+        private async Task<ProcessOutput> RunInTerminalAsync(string label, IList<string> args, Func<string, string> formatOutput = null)
+        {
+            string originalTitle = Text;
+            busy = true;
+            UpdateButtons();
+            Text = $"ADB Command – running {label}…";
+            AppendTerminal((txtOutput.TextLength > 0 ? "\r\n" : "") + "> adb " + ProcessArgs.Join(args));
+
+            ProcessOutput result;
+            try
+            {
+                result = await Task.Run(() => ADB.RunAdbArgs(args));
+            }
+            finally
+            {
+                busy = false;
+                if (!IsDisposed)
+                {
+                    Text = originalTitle;
+                    UpdateButtons();
+                }
+            }
+            if (IsDisposed)
+            {
+                return null;
+            }
+
+            string output = formatOutput != null ? formatOutput(result.Output) : result.Output.Trim();
+            string error = result.Error.Trim();
+            if (output.Length > 0)
+            {
+                AppendTerminal(output);
+            }
+            if (error.Length > 0)
+            {
+                AppendTerminal(error);
+            }
+            if (output.Length == 0 && error.Length == 0)
+            {
+                AppendTerminal("(no output)");
+            }
+            return result;
+        }
+
+        private async void BtnSend_Click(object sender, EventArgs e)
+        {
+            if (busy || string.IsNullOrWhiteSpace(txtCommand.Text))
             {
                 return;
             }
 
-            Command = txtCommand.Text;
-            ToggleUpdatesClicked = false;
-            this.DialogResult = DialogResult.OK;
-            this.Close();
+            if (!ADB.ParseAdbCommandLine(txtCommand.Text, out List<string> adbArgs, out string parseError))
+            {
+                AppendTerminal((txtOutput.TextLength > 0 ? "\r\n" : "") + "> " + txtCommand.Text.Trim() + "\r\n" + parseError);
+                return;
+            }
+
+            _ = await RunInTerminalAsync("command", adbArgs);
+            if (!IsDisposed)
+            {
+                txtCommand.Focus();
+                txtCommand.SelectAll();
+            }
         }
 
-        private void BtnToggleUpdates_Click(object sender, EventArgs e)
+        // Runs a quick command in the terminal; asks first for the risky ones
+        private async void QuickButton_Click(object sender, EventArgs e)
         {
-            // Uses the state read when the window opened; the button is disabled while it is unknown
-            if (UpdatesDisabled == null)
+            QuickCommand command = quickButtons.Find(entry => entry.Key == sender).Value;
+            if (busy || command == null)
             {
                 return;
             }
 
-            Command = UpdatesDisabled.Value
-                ? "adb shell pm enable " + ADB.OsUpdaterPackage
-                : "adb shell pm disable-user --user 0 " + ADB.OsUpdaterPackage;
+            if (command.Confirm != null &&
+                FlexibleMessageBox.Show(this, command.Confirm, command.Label, MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            {
+                return;
+            }
 
-            ToggleUpdatesClicked = true;
-            this.DialogResult = DialogResult.OK;
-            this.Close();
+            _ = await RunInTerminalAsync(command.Label, command.Args, command.FormatOutput);
+        }
+
+        private async void BtnToggleUpdates_Click(object sender, EventArgs e)
+        {
+            bool? wasDisabled = updatesDisabled;
+            if (busy || wasDisabled == null)
+            {
+                return;
+            }
+
+            string deviceCommand = wasDisabled.Value
+                ? "pm enable " + ADB.OsUpdaterPackage
+                : "pm disable-user --user 0 " + ADB.OsUpdaterPackage;
+            ProcessOutput result = await RunInTerminalAsync("OS updates toggle", new[] { "shell", deviceCommand });
+            if (result == null)
+            {
+                return;
+            }
+
+            // Report the state read back from the device, not guessed from the command
+            busy = true;
+            UpdateButtons();
+            bool? isNowDisabled = await Task.Run(() => ADB.AreOsUpdatesDisabled());
+            busy = false;
+            if (IsDisposed)
+            {
+                return;
+            }
+
+            if (isNowDisabled == null)
+            {
+                AppendTerminal("Couldn't read the OS update state after the command.");
+            }
+            else if (isNowDisabled == wasDisabled && result.Error.Contains("protected package"))
+            {
+                // Newer Quest OS versions refuse to disable the updater
+                AppendTerminal("Your headset's OS doesn't allow disabling OS updates " +
+                    $"({ADB.OsUpdaterPackage} is a protected package). OS updates are still enabled.");
+            }
+            else if (isNowDisabled == wasDisabled)
+            {
+                AppendTerminal($"The command may have failed: OS updates are still {(isNowDisabled.Value ? "disabled" : "enabled")}.");
+            }
+            else
+            {
+                AppendTerminal($"OS updates are now {(isNowDisabled.Value ? "disabled" : "enabled")}.");
+            }
+
+            // Keep the last known state if the read failed, so the button stays usable
+            SetUpdatesState(isNowDisabled ?? wasDisabled);
         }
 
         private void BtnClose_Click(object sender, EventArgs e)
@@ -267,13 +610,27 @@ namespace AndroidSideloader
             this.Close();
         }
 
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                components?.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+
+        private IContainer components;
+        private ToolTip toolTip;
         private Label lblTitle;
         private TextBox txtCommand;
         private Label lblHint;
-        private Label lblUpdateStatus;
         private Panel separator;
+        private LinkLabel lnkTerminal;
+        private LinkLabel lnkClear;
+        private TextBox txtOutput;
+        private LinkLabel lnkQuick;
+        private Panel pnlQuick;
         private RoundButton btnSend;
-        private RoundButton btnToggleUpdates;
         private RoundButton btnClose;
     }
 }

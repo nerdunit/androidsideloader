@@ -152,6 +152,9 @@ namespace AndroidSideloader.Utilities
         public int WindowHeight { get; set; } = -1;
         public bool WindowMaximized { get; set; } = false;
 
+        // ADB command window
+        public bool AdbQuickCommandsExpanded { get; set; } = false;
+
         // Sort state persistence
         public int SortColumn { get; set; } = 0;
         public bool SortAscending { get; set; } = true;

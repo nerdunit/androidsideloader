@@ -264,6 +264,7 @@
     <Compile Include="QuestForm.Designer.cs">
       <DependentUpon>QuestForm.cs</DependentUpon>
     </Compile>
+    <Compile Include="QuickCommands.cs" />
     <Compile Include="RCLONE.cs" />
     <Compile Include="SettingsForm.cs">
       <SubType>Form</SubType>

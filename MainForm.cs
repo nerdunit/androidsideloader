@@ -7558,62 +7558,12 @@ function onYouTubeIframeAPIReady() {
             _ = searchTextBox.Focus();
         }
 
-        private async void btnRunAdbCmd_Click(object sender, EventArgs e)
+        private void btnRunAdbCmd_Click(object sender, EventArgs e)
         {
+            // The window runs its commands itself and shows their output in its terminal
             using (var adbForm = new AdbCommandForm())
             {
-                if (adbForm.ShowDialog(this) == DialogResult.OK)
-                {
-                    string command = adbForm.Command;
-                    if (!string.IsNullOrWhiteSpace(command))
-                    {
-                        if (!ADB.ParseAdbCommandLine(command, out List<string> adbArgs, out string parseError))
-                        {
-                            _ = JR.Utils.GUI.Forms.FlexibleMessageBox.Show(this, parseError, "ADB command not run");
-                            return;
-                        }
-
-                        string sentCommand = ProcessArgs.Join(adbArgs);
-                        changeTitle($"Running ADB command: adb {sentCommand}");
-                        ProcessOutput result = ADB.RunAdbArgs(adbArgs);
-                        string output = result.Output;
-
-                        if (adbForm.ToggleUpdatesClicked)
-                        {
-                            // Report the state read back from the device, not guessed from the command
-                            bool? wasDisabled = adbForm.UpdatesDisabled;
-                            bool? isNowDisabled = await Task.Run(() => ADB.AreOsUpdatesDisabled());
-                            string message;
-                            if (isNowDisabled == null)
-                            {
-                                message = "Couldn't read the OS update state after the command.";
-                            }
-                            else if (isNowDisabled == wasDisabled && result.Error.Contains("protected package"))
-                            {
-                                // Newer Quest OS versions refuse to disable the updater
-                                message = "Your headset's OS doesn't allow disabling OS updates " +
-                                    $"({ADB.OsUpdaterPackage} is a protected package). OS Updates are still enabled.";
-                            }
-                            else if (isNowDisabled == wasDisabled)
-                            {
-                                message = $"The command may have failed: OS Updates are still {(isNowDisabled.Value ? "disabled" : "enabled")}.";
-                            }
-                            else
-                            {
-                                message = $"OS Updates are now {(isNowDisabled.Value ? "disabled" : "enabled")}.";
-                            }
-                            _ = JR.Utils.GUI.Forms.FlexibleMessageBox.Show(this,
-                                $"{message}\n\nOutput:\n{(output + "\n" + result.Error).Trim()}");
-                        }
-                        else
-                        {
-                            _ = JR.Utils.GUI.Forms.FlexibleMessageBox.Show(this,
-                                $"Ran ADB command: adb {sentCommand}\r\nOutput:\r\n{output}");
-                        }
-
-                        changeTitle("");
-                    }
-                }
+                _ = adbForm.ShowDialog(this);
             }
         }
 
