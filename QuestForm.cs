@@ -121,7 +121,7 @@ namespace AndroidSideloader
 
                 if (dialogResult == DialogResult.OK)
                 {
-                    _ = ADB.RunAdbCommandToString("shell rm -r /sdcard/Oculus/Screenshots");
+                    _ = ADB.RunAdbCommandToString("shell rm -r /sdcard/Oculus/Screenshots", timeoutMs: ADB.NoTimeout);
                     _ = ADB.RunAdbCommandToString("shell mkdir /sdcard/Oculus/Screenshots");
                 }
             }
@@ -154,7 +154,7 @@ namespace AndroidSideloader
 
                 if (dialogResult == DialogResult.OK)
                 {
-                    _ = ADB.RunAdbCommandToString("shell rm -r /sdcard/Oculus/Videoshots");
+                    _ = ADB.RunAdbCommandToString("shell rm -r /sdcard/Oculus/Videoshots", timeoutMs: ADB.NoTimeout);
                     _ = ADB.RunAdbCommandToString("shell mkdir /sdcard/Oculus/Videoshots");
                 }
             }

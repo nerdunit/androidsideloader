@@ -118,14 +118,67 @@ namespace AndroidSideloader
         /// Runs adb.exe directly with the given arguments, each quoted separately.
         /// Adds -s for the selected device.
         /// </summary>
-        public static ProcessOutput RunAdbArgs(IList<string> args, string workingDir = null, bool suppressLogging = false)
+        public static ProcessOutput RunAdbArgs(IList<string> args, string workingDir = null, bool suppressLogging = false, int timeoutMs = DefaultTimeout)
         {
-            return RunAdbProcess(ProcessArgs.Join(args), workingDir, suppressLogging, out _);
+            return RunAdbProcess(ProcessArgs.Join(args), workingDir, suppressLogging, out _, timeoutMs);
         }
 
-        public static ProcessOutput RunAdbCommandToString(string command, bool suppressLogging = false)
+        public static ProcessOutput RunAdbCommandToString(string command, bool suppressLogging = false, int timeoutMs = DefaultTimeout)
         {
-            return RunAdbProcess(command, null, suppressLogging, out _);
+            return RunAdbProcess(command, null, suppressLogging, out _, timeoutMs);
+        }
+
+        // timeoutMs values for the Run* methods: DefaultTimeout picks one from the adb subcommand
+        // (see GetDefaultTimeoutMs); NoTimeout waits as long as the command runs.
+        public const int DefaultTimeout = 0;
+        public const int NoTimeout = -1;
+
+        private const int ConnectTimeoutMs = 5000;
+        private const int CommandTimeoutMs = 60000;
+
+        // Subcommands that move files or wait on the user or device and may run for a long time.
+        // They are never killed by a timeout.
+        private static readonly HashSet<string> UntimedSubcommands = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "push", "pull", "install", "install-multiple", "install-multi-package", "uninstall",
+            "sideload", "backup", "restore", "logcat", "bugreport"
+        };
+
+        // The adb subcommand of a command line (e.g. "shell" for "-s X shell ls"), skipping global options.
+        internal static string GetAdbSubcommand(string command)
+        {
+            List<string> tokens = ProcessArgs.Split(command ?? string.Empty);
+            for (int i = 0; i < tokens.Count; i++)
+            {
+                string token = tokens[i];
+                if (token == "-s" || token == "-H" || token == "-P" || token == "-t" || token == "-L")
+                {
+                    i++; // skip the option's value
+                    continue;
+                }
+                if (token.StartsWith("-"))
+                {
+                    continue;
+                }
+                return token.ToLowerInvariant();
+            }
+            return string.Empty;
+        }
+
+        // The timeout for a command when the caller doesn't give one: 5 s for connect/disconnect,
+        // none for transfers, installs, backups and wait-for-*, 60 s for everything else (shell included).
+        internal static int GetDefaultTimeoutMs(string command)
+        {
+            string subcommand = GetAdbSubcommand(command);
+            if (subcommand == "connect" || subcommand == "disconnect")
+            {
+                return ConnectTimeoutMs;
+            }
+            if (UntimedSubcommands.Contains(subcommand) || subcommand.StartsWith("wait-for-"))
+            {
+                return NoTimeout;
+            }
+            return CommandTimeoutMs;
         }
 
         // Quotes a value for the device's sh: single quotes, with ' written as '\''.
@@ -401,7 +454,7 @@ namespace AndroidSideloader
             return output;
         }
 
-        private static ProcessOutput RunAdbProcess(string command, string workingDir, bool suppressLogging, out int exitCode)
+        private static ProcessOutput RunAdbProcess(string command, string workingDir, bool suppressLogging, out int exitCode, int timeoutMs = DefaultTimeout)
         {
             exitCode = -1;
             if (!File.Exists(adbFilePath))
@@ -413,23 +466,20 @@ namespace AndroidSideloader
             settings.ADBPath = adbFilePath;
             settings.Save();
 
+            string subcommand = GetAdbSubcommand(command);
+            bool isConnectCommand = subcommand == "connect" || subcommand == "disconnect";
+            int effectiveTimeoutMs = timeoutMs == DefaultTimeout ? GetDefaultTimeoutMs(command) : timeoutMs;
+
             if (DeviceID.Length > 1)
             {
                 command = $"-s {ProcessArgs.Quote(DeviceID)} {command}";
             }
 
+            string logcmd = command.Replace(Environment.CurrentDirectory, "CurrentDirectory");
             if (!suppressLogging && !command.Contains("dumpsys") && !command.Contains("shell pm list packages") && !command.Contains("KEYCODE_WAKEUP"))
             {
-                string logcmd = command;
-                if (logcmd.Contains(Environment.CurrentDirectory))
-                {
-                    logcmd = logcmd.Replace($"{Environment.CurrentDirectory}", $"CurrentDirectory");
-                }
                 _ = Logger.Log($"Running command: {logcmd}");
             }
-
-            bool isConnectCommand = command.Contains("connect");
-            int timeoutMs = isConnectCommand ? 5000 : -1; // 5 second timeout for connect commands
 
             using (Process adb = new Process())
             {
@@ -447,36 +497,42 @@ namespace AndroidSideloader
 
                 try
                 {
-                    if (isConnectCommand)
+                    // Read both streams at once: reading stdout to the end before stderr
+                    // deadlocks once adb fills the stderr pipe
+                    var outputTask = adb.StandardOutput.ReadToEndAsync();
+                    var errorTask = adb.StandardError.ReadToEndAsync();
+
+                    bool exited;
+                    if (effectiveTimeoutMs < 0)
                     {
-                        // For connect commands, we use async reading with timeout to avoid blocking on TCP timeout
-                        var outputTask = adb.StandardOutput.ReadToEndAsync();
-                        var errorTask = adb.StandardError.ReadToEndAsync();
-
-                        bool exited = adb.WaitForExit(timeoutMs);
-
-                        if (!exited)
-                        {
-                            try { adb.Kill(); } catch { }
-                            adb.WaitForExit(1000);
-                            output = "Connection timed out";
-                            error = "cannot connect: Connection timed out";
-                            Logger.Log($"ADB connect command timed out after {timeoutMs}ms", LogLevel.WARNING);
-                        }
-                        else
-                        {
-                            // Process exited within timeout, safe to read output
-                            output = outputTask.Result;
-                            error = errorTask.Result;
-                            exitCode = adb.ExitCode;
-                        }
+                        adb.WaitForExit();
+                        exited = true;
                     }
                     else
                     {
-                        // For non-connect commands, read output normally
-                        output = adb.StandardOutput.ReadToEnd();
-                        error = adb.StandardError.ReadToEnd();
-                        adb.WaitForExit();
+                        exited = adb.WaitForExit(effectiveTimeoutMs);
+                    }
+
+                    if (!exited)
+                    {
+                        // A wedged command (e.g. df on a hung mount) must not block its caller forever
+                        try { adb.Kill(); } catch { }
+                        adb.WaitForExit(1000);
+                        if (isConnectCommand)
+                        {
+                            output = "Connection timed out";
+                            error = "cannot connect: Connection timed out";
+                        }
+                        else
+                        {
+                            error = $"adb command timed out after {effectiveTimeoutMs / 1000} s";
+                        }
+                        Logger.Log($"ADB command timed out after {effectiveTimeoutMs} ms: {logcmd}", LogLevel.WARNING);
+                    }
+                    else
+                    {
+                        output = outputTask.Result;
+                        error = errorTask.Result;
                         exitCode = adb.ExitCode;
                     }
                 }
@@ -910,7 +966,7 @@ namespace AndroidSideloader
             }
 
             ProcessOutput output = new ProcessOutput("", "");
-            output += RunAdbArgs(new[] { "shell", "pm uninstall " + package });
+            output += RunAdbArgs(new[] { "shell", "pm uninstall " + package }, timeoutMs: NoTimeout); // removing a large game's data can take a while
 
             // Prefix the output with the simple game name
             string label = Sideloader.gameNameToSimpleName(Sideloader.PackageNametoGameName(package));

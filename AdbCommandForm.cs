@@ -578,7 +578,8 @@ namespace AndroidSideloader
             ProcessOutput result;
             try
             {
-                result = await Task.Run(() => ADB.RunAdbArgs(args));
+                // Typed and quick commands may run as long as they like (e.g. logcat)
+                result = await Task.Run(() => ADB.RunAdbArgs(args, timeoutMs: ADB.NoTimeout));
             }
             finally
             {

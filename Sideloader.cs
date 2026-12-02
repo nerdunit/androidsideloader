@@ -84,7 +84,8 @@ namespace AndroidSideloader
                 _ = Logger.Log($"Refused to delete device folder '{path}'", LogLevel.WARNING);
                 return new ProcessOutput("", $"Refused to delete {path} on the device.\n");
             }
-            return ADB.RunAdbArgs(new[] { "shell", "rm -r " + ADB.ShellQuote(path) });
+            // Deleting a large OBB or data folder can take a while
+            return ADB.RunAdbArgs(new[] { "shell", "rm -r " + ADB.ShellQuote(path) }, timeoutMs: ADB.NoTimeout);
         }
 
         public static ProcessOutput RemoveFile(string path)
@@ -127,7 +128,7 @@ namespace AndroidSideloader
                 _ = Logger.Log($"Running command: {display} from file: {path}");
                 output += string.Equals(args[0], "push", StringComparison.OrdinalIgnoreCase)
                     ? RunInstallPush(args, currfolder)
-                    : ADB.RunAdbArgs(args, currfolder);
+                    : ADB.RunAdbArgs(args, currfolder, timeoutMs: ADB.NoTimeout); // install.txt shell steps may be long
                 if (output.Error.Contains("mkdir"))
                 {
                     output.Error = "";

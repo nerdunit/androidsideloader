@@ -5215,7 +5215,7 @@ namespace AndroidSideloader
 
             changeTitle("Deleting old OBB Folder...");
             Logger.Log("Attempting to delete old OBB Folder");
-            ADB.RunAdbCommandToString($"shell rm -rf \"/sdcard/Android/obb/{packagename}\"");
+            ADB.RunAdbCommandToString($"shell rm -rf \"/sdcard/Android/obb/{packagename}\"", timeoutMs: ADB.NoTimeout);
         }
 
         private const string OBBFolderPath = "/sdcard/Android/obb/";
