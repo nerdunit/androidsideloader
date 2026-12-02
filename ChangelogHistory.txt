@@ -1,4 +1,14 @@
-﻿RSL 3.2
+﻿RSL 3.4
+
+- Rebuilt 3.3 to fix a bad build; no code changes
+
+RSL 3.3
+
+- Feat: Add api key header support
+- Fix: invalid variable reference
+- Chore: bump target framework version
+
+RSL 3.2
 
 - Added download pause/resume feature with cross-session progress persistence
 - Added visual indicators for downloaded titles (gallery: badge, list: row tint)

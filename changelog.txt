@@ -1,5 +1,26 @@
-RSL 3.3
+RSL 3.5
 
-- Feat: Add api key header support
-- Fix: invalid variable reference
-- Chore: bump target framework version
+- Public mirror downloads now use short-lived API keys from the mirror's key service instead of a key built into the app
+- Added quick commands to the ADB command window, including an OS updates toggle that shows whether updates are on or off
+- Added custom quick commands: save your own ADB commands as buttons (right-click a button to edit or delete it)
+- Added OBB push speed to the install progress
+- A cancelled download now asks whether to keep the files to resume later or delete them, with named Keep/Delete buttons
+- Faster installed-app scan: versions are read in a single call, and unknown apps are identified on the headset instead of copying their APK to the PC
+- Disabling sideloading now stops background ADB polling and shuts down the ADB server to save CPU, after taking a final device info snapshot
+- Rookie now reuses an ADB server that is already running and rides out ADB server restarts while listing devices
+- Stuck ADB commands now time out instead of hanging Rookie
+- Headset info is read in the background so the window no longer stalls
+- After an unclear APK install error, Rookie checks the headset to see whether the app actually installed
+- Fixed every release of a package being highlighted instead of only the installed one
+- Fixed dialogs focusing the wrong default button and message boxes opening behind the main window
+- Fixed dropped folders copying their OBB twice; OBB folders are now created before every push
+- Fixed Rookie deleting unrelated .txt files from its folder on startup
+- Security: app updates and downloaded dependencies are checked against SHA-256 hashes
+- Security: stricter checks on game and package names, archive extraction, remote configs, links and TLS (now TLS 1.2/1.3)
+- Security: external tools and custom ADB commands no longer run through cmd.exe
+- Security: hardened the DNS fallback and the trailer player
+- After an update, the old version is now removed on the next start instead of by a self-delete script
+- Removed the debug log upload; please attach your log to a GitHub issue instead
+- Removed the Windows Defender exclusion helper script
+- The EXE now shows its real version and copyright in its file properties
+- Updated bundled 7-Zip to 26.06 and rclone to 1.76.0
