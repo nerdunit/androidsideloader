@@ -413,16 +413,22 @@ namespace AndroidSideloader
         {
             _ = Logger.Log("Starting AndroidSideloader Application");
 
-            // Hard kill any lingering adb.exe instances to avoid port/handle conflicts
-            KillAdbProcesses();
-
-            // ADB initialization in background
+            // ADB initialization in background. A running adb server is reused rather than killed,
+            // so a wireless (adb connect) session and other tools' adb servers survive; adb restarts
+            // the server by itself on a version mismatch. Only a server that won't start is killed.
             _adbInitTask = Task.Run(() =>
             {
-                _ = Logger.Log("Attempting to Initialize ADB Server");
+                _ = Logger.Log("Initializing ADB server (reusing a running one)");
                 if (File.Exists(Path.Combine(Environment.CurrentDirectory, "platform-tools", "adb.exe")))
                 {
-                    _ = ADB.RunAdbCommandToString("start-server");
+                    ProcessOutput started = ADB.RunAdbCommandToString("start-server");
+                    if (started.Error.Contains("timed out") || started.Error.Contains("cannot connect to daemon")
+                        || started.Error.Contains("failed to start daemon"))
+                    {
+                        _ = Logger.Log("ADB server did not start; killing adb processes and retrying", LogLevel.WARNING);
+                        KillAdbProcesses();
+                        _ = ADB.RunAdbCommandToString("start-server");
+                    }
                 }
             });
 
