@@ -18,6 +18,10 @@ namespace AndroidSideloader
         public static string Repository { get; set; }
 
         public static readonly string LocalVersion = "3.5";
+        // Pre-release label such as "beta.1"; empty for an official release.
+        // A pre-release is offered the official build of the same version once it's published.
+        public static readonly string PreRelease = "beta.1";
+        public static string DisplayVersion => string.IsNullOrEmpty(PreRelease) ? LocalVersion : $"{LocalVersion}-{PreRelease}";
         public static string currentVersion = string.Empty;
         public static string changelog = string.Empty;
 
@@ -54,8 +58,9 @@ namespace AndroidSideloader
                 return false;
             }
 
-            // Compare versions - only return true if server version is greater than local version
-            return CompareVersions(currentVersion, LocalVersion.Trim()) > 0;
+            // Offer the update if the server version is newer, or the same version and this build is a pre-release
+            int cmp = CompareVersions(currentVersion, LocalVersion.Trim());
+            return cmp > 0 || (cmp == 0 && !string.IsNullOrEmpty(PreRelease));
         }
 
         // Compares two semantic version strings (e.g., "2.35")

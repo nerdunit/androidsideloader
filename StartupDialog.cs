@@ -67,7 +67,7 @@ namespace AndroidSideloader
             ApplyModernTheme();
 
             // Show version in title
-            _titleLabel.Text = $"Rookie Sideloader {Updater.LocalVersion}";
+            _titleLabel.Text = $"Rookie Sideloader {Updater.DisplayVersion}";
 
             // Check for existing valid configs before asking for a URL
             _hasExistingConfig = TryValidateExistingConfig();

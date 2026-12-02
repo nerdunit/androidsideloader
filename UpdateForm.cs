@@ -26,7 +26,7 @@ namespace AndroidSideloader
 
             ApplyModernTheme();
             CenterToScreen();
-            CurVerLabel.Text = $"Current Version: {Updater.LocalVersion}";
+            CurVerLabel.Text = $"Current Version: {Updater.DisplayVersion}";
             UpdateVerLabel.Text = $"Update Version: {Updater.currentVersion}";
             UpdateTextBox.Text = Updater.changelog;
         }
