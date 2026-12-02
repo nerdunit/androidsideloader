@@ -13,7 +13,7 @@ namespace AndroidSideloader.Utilities
 
     /// <summary>
     /// SHA-256 pinning for dependencies downloaded at runtime.
-    /// These hashes must match the files served from MainForm.repo / MainForm.repo_branch
+    /// These hashes must match the files served from MainForm.repo / MainForm.dependency_branch
     /// (and rclone's official SHA256SUMS). Update them whenever those files change.
     /// </summary>
     internal static class Integrity

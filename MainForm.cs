@@ -31,7 +31,9 @@ namespace AndroidSideloader
     public partial class MainForm : Form
     {
         public static string repo = "nerdunit/androidsideloader"; // GitHub repo
-        public static string repo_branch = "master"; // GitHub branch
+        public static string repo_branch = "master"; // GitHub branch: update check and codenames
+        // Branch the runtime dependencies come from. A pre-release pins hashes for files that may not be on master yet.
+        public static string dependency_branch => string.IsNullOrEmpty(Updater.PreRelease) ? repo_branch : $"beta/{Updater.LocalVersion}";
 #if DEBUG
         public static bool debugMode = true;
         public bool DeviceConnected;

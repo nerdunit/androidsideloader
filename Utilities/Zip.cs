@@ -118,8 +118,8 @@ namespace AndroidSideloader.Utilities
                 try
                 {
                     // Use DNS fallback download method from GetDependencies, verified against pinned SHA-256
-                    GetDependencies.DownloadVerified($"https://github.com/{MainForm.repo}/raw/{MainForm.repo_branch}/7z{architecture}.exe", Path.Combine(Environment.CurrentDirectory, "7z.exe"), $"7z{architecture}.exe");
-                    GetDependencies.DownloadVerified($"https://github.com/{MainForm.repo}/raw/{MainForm.repo_branch}/7z{architecture}.dll", Path.Combine(Environment.CurrentDirectory, "7z.dll"), $"7z{architecture}.dll");
+                    GetDependencies.DownloadVerified($"https://github.com/{MainForm.repo}/raw/{MainForm.dependency_branch}/7z{architecture}.exe", Path.Combine(Environment.CurrentDirectory, "7z.exe"), $"7z{architecture}.exe");
+                    GetDependencies.DownloadVerified($"https://github.com/{MainForm.repo}/raw/{MainForm.dependency_branch}/7z{architecture}.dll", Path.Combine(Environment.CurrentDirectory, "7z.dll"), $"7z{architecture}.dll");
                 }
                 catch (Exception ex)
                 {

@@ -30,7 +30,7 @@ namespace AndroidSideloader
                 {
                     currentAccessedWebsite = "github";
                     _ = Logger.Log($"Missing 'Sideloader Launcher.exe'. Attempting to download from {currentAccessedWebsite}");
-                    DownloadVerified(client, $"https://github.com/{MainForm.repo}/raw/{MainForm.repo_branch}/Sideloader%20Launcher.exe", "Sideloader Launcher.exe", "Sideloader Launcher.exe");
+                    DownloadVerified(client, $"https://github.com/{MainForm.repo}/raw/{MainForm.dependency_branch}/Sideloader%20Launcher.exe", "Sideloader Launcher.exe", "Sideloader Launcher.exe");
                     _ = Logger.Log($"'Sideloader Launcher.exe' download successful");
                 }
 
@@ -38,7 +38,7 @@ namespace AndroidSideloader
                 {
                     currentAccessedWebsite = "github";
                     _ = Logger.Log($"Missing 'Rookie Offline.cmd'. Attempting to download from {currentAccessedWebsite}");
-                    DownloadFileWithDnsFallback(client, $"https://github.com/{MainForm.repo}/raw/{MainForm.repo_branch}/Rookie%20Offline.cmd", "Rookie Offline.cmd");
+                    DownloadFileWithDnsFallback(client, $"https://github.com/{MainForm.repo}/raw/{MainForm.dependency_branch}/Rookie%20Offline.cmd", "Rookie Offline.cmd");
                     _ = Logger.Log($"'Rookie Offline.cmd' download successful");
                 }
 
@@ -46,7 +46,7 @@ namespace AndroidSideloader
                 {
                     currentAccessedWebsite = "github";
                     _ = Logger.Log($"Missing 'CleanupInstall.cmd'. Attempting to download from {currentAccessedWebsite}");
-                    DownloadFileWithDnsFallback(client, $"https://github.com/{MainForm.repo}/raw/{MainForm.repo_branch}/CleanupInstall.cmd", "CleanupInstall.cmd");
+                    DownloadFileWithDnsFallback(client, $"https://github.com/{MainForm.repo}/raw/{MainForm.dependency_branch}/CleanupInstall.cmd", "CleanupInstall.cmd");
                     _ = Logger.Log($"'CleanupInstall.cmd' download successful");
                 }
             }
@@ -72,7 +72,7 @@ namespace AndroidSideloader
                     string depsArchive = Path.Combine(Environment.CurrentDirectory, "dependencies.7z");
                     try
                     {
-                        DownloadVerified(client, $"https://github.com/{MainForm.repo}/raw/{MainForm.repo_branch}/dependencies.7z", depsArchive, "dependencies.7z");
+                        DownloadVerified(client, $"https://github.com/{MainForm.repo}/raw/{MainForm.dependency_branch}/dependencies.7z", depsArchive, "dependencies.7z");
                         Utilities.Zip.ExtractFile(depsArchive, platformToolsDir);
                     }
                     finally
@@ -206,7 +206,7 @@ namespace AndroidSideloader
 
                     _ = Directory.CreateDirectory(Path.GetDirectoryName(localPath));
                     _ = Logger.Log($"Missing '{remoteName}'. Attempting to download from github");
-                    DownloadVerified($"https://github.com/{MainForm.repo}/raw/{MainForm.repo_branch}/dep/{remoteName}", localPath, remoteName);
+                    DownloadVerified($"https://github.com/{MainForm.repo}/raw/{MainForm.dependency_branch}/dep/{remoteName}", localPath, remoteName);
                     _ = Logger.Log($"'{remoteName}' download successful");
                     return localPath;
                 }
@@ -250,7 +250,7 @@ namespace AndroidSideloader
                     try { if (File.Exists(archivePath)) File.Delete(archivePath); } catch { }
 
                     DownloadVerified(
-                        $"https://github.com/{MainForm.repo}/raw/{MainForm.repo_branch}/runtimes.7z",
+                        $"https://github.com/{MainForm.repo}/raw/{MainForm.dependency_branch}/runtimes.7z",
                         archivePath,
                         "runtimes.7z");
 
@@ -348,7 +348,7 @@ namespace AndroidSideloader
                     if (useFallback == true)
                     {
                         _ = Logger.Log($"Using git fallback for rclone download");
-                        url = $"https://raw.githubusercontent.com/{MainForm.repo}/{MainForm.repo_branch}/dep/{zipName}";
+                        url = $"https://raw.githubusercontent.com/{MainForm.repo}/{MainForm.dependency_branch}/dep/{zipName}";
                     }
                     _ = Logger.Log($"Downloading rclone from {url}");
 
