@@ -201,6 +201,68 @@ namespace AndroidSideloader
             return false;
         }
 
+        // True if "adb devices" output lists at least one device whose state is exactly "device"
+        // (not unauthorized, offline, etc.).
+        internal static bool HasOnlineDevice(string devicesOutput)
+        {
+            foreach (string rawLine in (devicesOutput ?? string.Empty).Split('\n'))
+            {
+                string line = rawLine.Trim();
+                if (line.Length == 0 || line.StartsWith("List of devices", StringComparison.OrdinalIgnoreCase) || line.StartsWith("*"))
+                {
+                    continue;
+                }
+                string[] parts = line.Split(new[] { '\t', ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length >= 2 && parts[1] == "device")
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // True if adb's output says the server is (re)starting, when "adb devices" can briefly list nothing.
+        internal static bool IsDaemonRestarting(string text)
+        {
+            if (string.IsNullOrEmpty(text))
+            {
+                return false;
+            }
+            string[] markers =
+            {
+                "daemon not running", "daemon started", "starting now",
+                "doesn't match this client", "cannot connect to daemon"
+            };
+            return markers.Any(m => text.IndexOf(m, StringComparison.OrdinalIgnoreCase) >= 0);
+        }
+
+        /// <summary>
+        /// Runs "adb devices", retrying while the adb server restarts (e.g. a different-version adb
+        /// elsewhere bounced it), so a restart doesn't read as a disconnect. Returns at once when the
+        /// server is up, device or not. Blocks; call off the UI thread.
+        /// </summary>
+        public static ProcessOutput GetDevicesResilient(bool suppressLogging = false)
+        {
+            const int maxAttempts = 4;
+            const int delayMs = 600;
+
+            ProcessOutput result = new ProcessOutput("", "");
+            for (int attempt = 0; attempt < maxAttempts; attempt++)
+            {
+                result = RunAdbArgs(new[] { "devices" }, suppressLogging: suppressLogging);
+                if (HasOnlineDevice(result.Output) || !IsDaemonRestarting(result.Output + result.Error))
+                {
+                    return result;
+                }
+                if (attempt < maxAttempts - 1)
+                {
+                    _ = Logger.Log($"adb server is restarting; listing devices again ({attempt + 2}/{maxAttempts})");
+                    System.Threading.Thread.Sleep(delayMs);
+                }
+            }
+            return result;
+        }
+
         // True if packageName is exactly one of the installed packages from the last list (not a substring of one).
         public static bool IsPackageInstalled(string packageName)
         {

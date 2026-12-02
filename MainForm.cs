@@ -1067,7 +1067,8 @@ namespace AndroidSideloader
         {
             Devices.Clear();
             ADB.DeviceID = GetDeviceID();
-            string output = await Task.Run(() => ADB.RunAdbCommandToString("devices").Output); // Run off UI thread
+            // Off the UI thread; rides out an adb server restart so it doesn't flash "No Device Connected"
+            string output = await Task.Run(() => ADB.GetDevicesResilient().Output);
 
             string[] line = output.Split('\n');
             int i = 0;
@@ -10507,7 +10508,7 @@ function onYouTubeIframeAPIReady() {
             // Run a quick device check in background
             try
             {
-                string output = await Task.Run(() => ADB.RunAdbCommandToString("devices", suppressLogging: true).Output);
+                string output = await Task.Run(() => ADB.GetDevicesResilient(suppressLogging: true).Output);
 
                 string[] lines = output.Split('\n');
                 bool hasDeviceNow = false;
