@@ -6,6 +6,8 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -72,6 +74,11 @@ namespace AndroidSideloader.Utilities
         // Cancels the other in-flight files once the mirror has refused a request.
         private CancellationTokenSource _abortCts;
 
+        // Random per-proxy credentials: other programs on this PC can reach the loopback port, but without
+        // these they can't use the proxy (and with it, the mirror key or the user's rclone remote).
+        private readonly string _proxyUser = RandomToken();
+        private readonly string _proxyPass = RandomToken();
+
         private bool UpstreamRefused => _upstreamAuthFailed || _upstreamThrottled;
 
         /// <summary>
@@ -110,8 +117,27 @@ namespace AndroidSideloader.Utilities
                 throw;
             }
 
-            _httpClient = new HttpClient();
-            _httpClient.Timeout = TimeSpan.FromMinutes(30);
+            _httpClient = CreateProxyClient();
+        }
+
+        // HttpClient for the local proxy, sending the proxy's per-session credentials on every request.
+        private HttpClient CreateProxyClient()
+        {
+            var client = new HttpClient { Timeout = TimeSpan.FromMinutes(30) };
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Basic",
+                Convert.ToBase64String(Encoding.ASCII.GetBytes(_proxyUser + ":" + _proxyPass)));
+            return client;
+        }
+
+        // A random URL-safe token for the proxy credentials.
+        private static string RandomToken()
+        {
+            byte[] bytes = new byte[24];
+            using (var rng = RandomNumberGenerator.Create())
+            {
+                rng.GetBytes(bytes);
+            }
+            return Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
         }
 
         private void ReleaseMirrorSlot()
@@ -145,14 +171,14 @@ namespace AndroidSideloader.Utilities
 
             _baseUrl = StartRcloneProxy(rcloneArgs, password);
 
-            _httpClient = new HttpClient();
-            _httpClient.Timeout = TimeSpan.FromMinutes(30);
+            _httpClient = CreateProxyClient();
         }
 
         /// <summary>
         /// Starts <c>rclone serve http</c> on a random localhost port.
         /// Returns the local base URL (e.g. <c>http://127.0.0.1:12345</c>).
-        /// rclone handles TLS and proxy.
+        /// rclone handles TLS and proxy. The proxy requires this downloader's credentials, which are passed
+        /// in the environment rather than on the command line.
         /// </summary>
         private string StartRcloneProxy(string rcloneArgs, string rclonePassword, IDictionary<string, string> extraEnvironment = null)
         {
@@ -174,6 +200,10 @@ namespace AndroidSideloader.Utilities
             {
                 psi.EnvironmentVariables["RCLONE_CONFIG_PASS"] = rclonePassword;
             }
+
+            // serve http's --user / --pass
+            psi.Environment["RCLONE_USER"] = _proxyUser;
+            psi.Environment["RCLONE_PASS"] = _proxyPass;
 
             if (extraEnvironment != null)
             {
