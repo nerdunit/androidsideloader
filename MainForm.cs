@@ -8043,7 +8043,43 @@ function onYouTubeIframeAPIReady() {
             UpdateFilterButtonStates();
         }
 
+        private int _questInfoBusy;
+        private int _questInfoPending;
+
+        // Coalesces overlapping refreshes: a call made while one is running asks for one
+        // more pass instead of starting a second refresh alongside it.
         public async void UpdateQuestInfoPanel()
+        {
+            Interlocked.Exchange(ref _questInfoPending, 1);
+            if (Interlocked.CompareExchange(ref _questInfoBusy, 1, 0) != 0)
+            {
+                return;
+            }
+
+            try
+            {
+                while (Interlocked.Exchange(ref _questInfoPending, 0) == 1)
+                {
+                    await RefreshQuestInfoPanelAsync();
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Log($"Unable to update quest info panel: {ex.Message}", LogLevel.ERROR);
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _questInfoBusy, 0);
+            }
+
+            // A request that arrived after the loop's last check would otherwise be lost
+            if (Volatile.Read(ref _questInfoPending) == 1)
+            {
+                UpdateQuestInfoPanel();
+            }
+        }
+
+        private async Task RefreshQuestInfoPanelAsync()
         {
             // Check if device is actually connected by checking Devices list
             bool hasDevice = Devices != null && Devices.Count > 0 && !Devices.Contains("unauthorized");
@@ -8055,8 +8091,17 @@ function onYouTubeIframeAPIReady() {
                 {
                     ADB.DeviceID = GetDeviceID();
 
+                    // These adb calls can block for seconds while the adb server restarts,
+                    // so run them off the UI thread
+                    var info = await Task.Run(() => new
+                    {
+                        Model = ADB.RunAdbCommandToString("shell getprop ro.product.model").Output.Trim(),
+                        Firmware = ADB.RunAdbCommandToString("shell getprop ro.build.branch").Output.Trim(),
+                        Storage = ADB.RunAdbCommandToString("shell df /data").Output
+                    });
+
                     // Get device model
-                    string deviceModel = ADB.RunAdbCommandToString("shell getprop ro.product.model").Output.Trim();
+                    string deviceModel = info.Model;
                     if (string.IsNullOrEmpty(deviceModel))
                     {
                         deviceModel = "No Device Found";
@@ -8064,7 +8109,7 @@ function onYouTubeIframeAPIReady() {
                         bShowStatus = false;
                     }
 
-                    string firmware = ADB.RunAdbCommandToString("shell getprop ro.build.branch").Output.Trim(); // releases-oculus-14.0-v78
+                    string firmware = info.Firmware; // releases-oculus-14.0-v78
                     if (string.IsNullOrEmpty(firmware))
                     {
                         firmware = string.Empty;
@@ -8076,7 +8121,7 @@ function onYouTubeIframeAPIReady() {
                     }
 
                     // Get storage info
-                    string storageOutput = ADB.RunAdbCommandToString("shell df /data").Output;
+                    string storageOutput = info.Storage;
                     string[] lines = storageOutput.Split('\n');
 
                     long totalSpace = 0;
