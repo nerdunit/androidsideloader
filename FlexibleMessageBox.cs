@@ -549,7 +549,6 @@ namespace JR.Utils.GUI.Forms
             #region Private members
 
             private MessageBoxDefaultButton defaultButton;
-            private int visibleButtonsCount;
             private readonly TwoLetterISOLanguageID languageID = TwoLetterISOLanguageID.en;
 
             #endregion
@@ -695,7 +694,6 @@ namespace JR.Utils.GUI.Forms
                 switch (buttons)
                 {
                     case MessageBoxButtons.AbortRetryIgnore:
-                        flexibleMessageBoxForm.visibleButtonsCount = 3;
                         flexibleMessageBoxForm.button1.Visible = true;
                         flexibleMessageBoxForm.button1.Text = flexibleMessageBoxForm.GetButtonText(ButtonID.ABORT);
                         flexibleMessageBoxForm.button1.DialogResult = DialogResult.Abort;
@@ -709,7 +707,6 @@ namespace JR.Utils.GUI.Forms
                         break;
 
                     case MessageBoxButtons.OKCancel:
-                        flexibleMessageBoxForm.visibleButtonsCount = 2;
                         flexibleMessageBoxForm.button2.Visible = true;
                         flexibleMessageBoxForm.button2.Text = flexibleMessageBoxForm.GetButtonText(ButtonID.OK);
                         flexibleMessageBoxForm.button2.DialogResult = DialogResult.OK;
@@ -720,7 +717,6 @@ namespace JR.Utils.GUI.Forms
                         break;
 
                     case MessageBoxButtons.RetryCancel:
-                        flexibleMessageBoxForm.visibleButtonsCount = 2;
                         flexibleMessageBoxForm.button2.Visible = true;
                         flexibleMessageBoxForm.button2.Text = flexibleMessageBoxForm.GetButtonText(ButtonID.RETRY);
                         flexibleMessageBoxForm.button2.DialogResult = DialogResult.Retry;
@@ -731,7 +727,6 @@ namespace JR.Utils.GUI.Forms
                         break;
 
                     case MessageBoxButtons.YesNo:
-                        flexibleMessageBoxForm.visibleButtonsCount = 2;
                         flexibleMessageBoxForm.button2.Visible = true;
                         flexibleMessageBoxForm.button2.Text = flexibleMessageBoxForm.GetButtonText(ButtonID.YES);
                         flexibleMessageBoxForm.button2.DialogResult = DialogResult.Yes;
@@ -742,7 +737,6 @@ namespace JR.Utils.GUI.Forms
                         break;
 
                     case MessageBoxButtons.YesNoCancel:
-                        flexibleMessageBoxForm.visibleButtonsCount = 3;
                         flexibleMessageBoxForm.button1.Visible = true;
                         flexibleMessageBoxForm.button1.Text = flexibleMessageBoxForm.GetButtonText(ButtonID.YES);
                         flexibleMessageBoxForm.button1.DialogResult = DialogResult.Yes;
@@ -757,7 +751,6 @@ namespace JR.Utils.GUI.Forms
 
                     case MessageBoxButtons.OK:
                     default:
-                        flexibleMessageBoxForm.visibleButtonsCount = 1;
                         flexibleMessageBoxForm.button3.Visible = true;
                         flexibleMessageBoxForm.button3.Text = flexibleMessageBoxForm.GetButtonText(ButtonID.OK);
                         flexibleMessageBoxForm.button3.DialogResult = DialogResult.OK;
@@ -773,26 +766,18 @@ namespace JR.Utils.GUI.Forms
 
             private void FlexibleMessageBoxForm_Shown(object sender, EventArgs e)
             {
-                int buttonIndexToFocus;
-                switch (defaultButton)
+                // Button1 keeps its long-standing behaviour: in one- and two-button layouts button1 is
+                // hidden, so focus stays on the first tab stop (the last button, e.g. "No").
+                if (defaultButton != MessageBoxDefaultButton.Button2 && defaultButton != MessageBoxDefaultButton.Button3)
                 {
-                    case MessageBoxDefaultButton.Button1:
-                    default:
-                        buttonIndexToFocus = 1;
-                        break;
-                    case MessageBoxDefaultButton.Button2:
-                        buttonIndexToFocus = 2;
-                        break;
-                    case MessageBoxDefaultButton.Button3:
-                        buttonIndexToFocus = 3;
-                        break;
+                    _ = button1.Focus();
+                    return;
                 }
 
-                if (buttonIndexToFocus > visibleButtonsCount)
-                    buttonIndexToFocus = visibleButtonsCount;
-
-                Button buttonToFocus = buttonIndexToFocus == 3 ? button3 : buttonIndexToFocus == 2 ? button2 : button1;
-                _ = buttonToFocus.Focus();
+                // Button2/Button3 count visible buttons, so in a Yes/No dialog Button2 is "No".
+                Button[] visibleButtons = new[] { button1, button2, button3 }.Where(b => b.Visible).ToArray();
+                int index = Math.Min(defaultButton == MessageBoxDefaultButton.Button3 ? 2 : 1, visibleButtons.Length - 1);
+                _ = visibleButtons[index].Focus();
             }
 
             private void richTextBoxMessage_LinkClicked(object sender, LinkClickedEventArgs e)
