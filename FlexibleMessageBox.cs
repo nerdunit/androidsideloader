@@ -775,6 +775,12 @@ namespace JR.Utils.GUI.Forms
 
             private void FlexibleMessageBoxForm_Shown(object sender, EventArgs e)
             {
+                // Bring the box in front of Rookie's other windows so it can't open hidden behind one and
+                // leave the main window looking frozen. Windows won't let it take focus from another app;
+                // Show() flashes the taskbar button for that case. Done before the default button gets focus.
+                BringToFront();
+                Activate();
+
                 // Button1 keeps its long-standing behaviour: in one- and two-button layouts button1 is
                 // hidden, so focus stays on the first tab stop (the last button, e.g. "No").
                 if (defaultButton != MessageBoxDefaultButton.Button2 && defaultButton != MessageBoxDefaultButton.Button3)
