@@ -1015,6 +1015,7 @@ namespace AndroidSideloader
                 var eta = new EtaEstimator(alpha: 0.10, reanchorThreshold: 0.20);
 
                 statusCallback?.Invoke($"Copying: {folderName}");
+                DateTime pushStart = DateTime.UtcNow;
 
                 using (var syncService = new SyncService(client, device))
                 {
@@ -1061,7 +1062,12 @@ namespace AndroidSideloader
                                 lastProgressUpdate = now2;
                                 lastReportedPercent = overallPercent;
                                 progressCallback?.Invoke(overallPercent, displayEta);
-                                statusCallback?.Invoke(fileName);
+
+                                // Average speed of the whole copy, shown once it has settled
+                                double elapsed = (now2 - pushStart).TotalSeconds;
+                                statusCallback?.Invoke(elapsed >= 0.5
+                                    ? $"{fileName} · {totalProgressBytes / 1048576.0 / elapsed:F1} MB/s"
+                                    : fileName);
                             }
                         };
 
