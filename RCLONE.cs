@@ -103,6 +103,8 @@ namespace AndroidSideloader
                 command += " --ask-password=false";
             }
             SetConfigPassword(rclonepw);
+            // The rclone Process is shared: never send the public mirror's key to a download.config remote.
+            MirrorKeyProvider.ClearRcloneKey(rclone.StartInfo.Environment);
 
             string logcmd = Utilities.StringUtilities.RemoveEverythingBeforeFirst(command, "rclone.exe");
             if (logcmd.Contains($"\"{settings.CurrentLogPath}\""))
@@ -217,6 +219,7 @@ namespace AndroidSideloader
                 command += $" --config {uploadConfigPath}";
             }
             SetConfigPassword(null);
+            MirrorKeyProvider.ClearRcloneKey(rclone.StartInfo.Environment);
 
             string logcmd = Utilities.StringUtilities.RemoveEverythingBeforeFirst(command, "rclone.exe");
             if (logcmd.Contains($"\"{settings.CurrentLogPath}\""))
@@ -322,11 +325,11 @@ namespace AndroidSideloader
             //set http source & args (key is short-lived; see MirrorKeyProvider)
             string apiKey = MirrorKeyProvider.GetApiKey();
             string baseUri = MirrorKeyProvider.GetBaseUri(MainForm.PublicConfigFile.BaseUri);
-            if (!MirrorKeyProvider.TryBuildRcloneArgs(apiKey, baseUri, out string mirrorArgs, out string argsError))
+            if (!MirrorKeyProvider.TryBuildRcloneArgs(apiKey, baseUri, rclone.StartInfo.Environment, out string mirrorArgs, out string argsError))
             {
                 return new ProcessOutput("Failed to fetch from public mirror.", "Failed to fetch from public mirror.\n" + argsError);
             }
-            command += $" --http-url {baseUri} {mirrorArgs}";
+            command += $" --http-url {ProcessArgs.Quote(baseUri)} {mirrorArgs}";
             rclone.StartInfo.FileName = Path.Combine(Environment.CurrentDirectory, "rclone", "rclone.exe");
             rclone.StartInfo.Arguments = command;
             rclone.StartInfo.RedirectStandardInput = true;

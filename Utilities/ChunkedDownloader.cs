@@ -92,15 +92,17 @@ namespace AndroidSideloader.Utilities
             string remotePath = uri.AbsolutePath.TrimStart('/');
 
             ApiKey = MirrorKeyProvider.GetApiKey();
-            if (!MirrorKeyProvider.TryBuildRcloneArgs(ApiKey, baseUrl, out string extraArgs, out string argsError))
+            // The key goes into rclone's environment, not onto its command line.
+            var mirrorEnv = new Dictionary<string, string>();
+            if (!MirrorKeyProvider.TryBuildRcloneArgs(ApiKey, baseUrl, mirrorEnv, out string extraArgs, out string argsError))
                 throw new InvalidOperationException(argsError);
-            string rcloneArgs = $"serve http \":http:/{remotePath}\" --http-url {baseOrigin} --addr 127.0.0.1:0 --read-only {extraArgs}";
+            string rcloneArgs = $"serve http {ProcessArgs.Quote(":http:/" + remotePath)} --http-url {ProcessArgs.Quote(baseOrigin)} --addr 127.0.0.1:0 --read-only {extraArgs}";
 
             _mirrorSlot = MirrorGate.EnterProcessSlot()
                 ?? throw new InvalidOperationException("Too many public mirror requests are running; try again shortly.");
             try
             {
-                _baseUrl = StartRcloneProxy(rcloneArgs, null);
+                _baseUrl = StartRcloneProxy(rcloneArgs, null, mirrorEnv);
             }
             catch
             {
@@ -152,7 +154,7 @@ namespace AndroidSideloader.Utilities
         /// Returns the local base URL (e.g. <c>http://127.0.0.1:12345</c>).
         /// rclone handles TLS and proxy.
         /// </summary>
-        private string StartRcloneProxy(string rcloneArgs, string rclonePassword)
+        private string StartRcloneProxy(string rcloneArgs, string rclonePassword, IDictionary<string, string> extraEnvironment = null)
         {
             string rclonePath = Path.Combine(Environment.CurrentDirectory, "rclone", "rclone.exe");
             if (!File.Exists(rclonePath))
@@ -171,6 +173,14 @@ namespace AndroidSideloader.Utilities
             if (!string.IsNullOrEmpty(rclonePassword))
             {
                 psi.EnvironmentVariables["RCLONE_CONFIG_PASS"] = rclonePassword;
+            }
+
+            if (extraEnvironment != null)
+            {
+                foreach (var variable in extraEnvironment)
+                {
+                    psi.Environment[variable.Key] = variable.Value;
+                }
             }
 
             // Mirror rclone proxy setup from RCLONE.setRcloneProxy

@@ -1,6 +1,7 @@
 using AndroidSideloader.Models;
 using Newtonsoft.Json;
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -38,6 +39,9 @@ namespace AndroidSideloader.Utilities
 
         private static readonly byte[] CacheEntropy = Encoding.UTF8.GetBytes("Rookie.MirrorKeyCache.v1");
         private static readonly Regex InstallIdRegex = new Regex("^[A-Za-z0-9_-]{8,64}$", RegexOptions.Compiled);
+        private static readonly Regex ApiKeyRegex = new Regex("^[A-Za-z0-9._~+/=-]+$", RegexOptions.Compiled);
+        // rclone reads the :http: backend's "headers" option from this variable.
+        private const string RcloneHeadersVariable = "RCLONE_HTTP_HEADERS";
         // rclone (Go) reports "403 Forbidden" even over HTTP/2; .NET's HttpClient reports "403 (Forbidden)".
         private static readonly Regex Status403Regex = new Regex(@"\b403\s*\(?Forbidden", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
@@ -160,20 +164,47 @@ namespace AndroidSideloader.Utilities
         }
 
         /// <summary>
-        /// Builds the rclone arguments for a public-mirror request to <paramref name="targetUrl"/>.
-        /// Returns false, builds nothing and sets <paramref name="error"/> if the request must not be sent:
-        /// the URL isn't a valid https URL (so the key never goes out over plain http), or no key is
-        /// available for a mirror that needs one (the mirror would only answer 403).
+        /// True if <paramref name="key"/> looks like an API key: only URL-safe and base64 characters, so it can
+        /// go into an HTTP header (and rclone's comma-separated header list) as is.
         /// </summary>
-        public static bool TryBuildRcloneArgs(string apiKey, string targetUrl, out string args, out string error)
+        public static bool IsValidApiKey(string key)
+        {
+            return !string.IsNullOrEmpty(key) && key.Length <= 4096 && ApiKeyRegex.IsMatch(key);
+        }
+
+        /// <summary>
+        /// Removes the mirror key from an rclone environment. Call it before any rclone command that isn't a
+        /// public-mirror request, when the process start info may be reused.
+        /// </summary>
+        public static void ClearRcloneKey(IDictionary<string, string> environment)
+        {
+            environment?.Remove(RcloneHeadersVariable);
+        }
+
+        /// <summary>
+        /// Prepares a public-mirror rclone request to <paramref name="targetUrl"/>: builds the arguments, and puts
+        /// the key in <paramref name="environment"/> (<c>RCLONE_HTTP_HEADERS</c>) rather than on the command line,
+        /// where other programs could read it. Returns false, builds nothing, removes any key from the environment
+        /// and sets <paramref name="error"/> if the request must not be sent: the URL isn't a valid https URL (so
+        /// the key never goes out over plain http), or no key is available for a mirror that needs one (the
+        /// mirror would only answer 403).
+        /// </summary>
+        public static bool TryBuildRcloneArgs(string apiKey, string targetUrl, IDictionary<string, string> environment, out string args, out string error)
         {
             args = null;
             error = null;
+            ClearRcloneKey(environment);
             if (!IsValidMirrorUri(targetUrl, out _))
             {
                 Logger.Log($"Refusing public mirror request: the mirror URL must be an https:// URL ({targetUrl}).", LogLevel.ERROR);
                 error = "The mirror URL in public.json must start with https://";
                 return false;
+            }
+
+            if (!string.IsNullOrEmpty(apiKey) && !IsValidApiKey(apiKey))
+            {
+                Logger.Log("Ignoring a public mirror API key with unexpected characters.", LogLevel.ERROR);
+                apiKey = null;
             }
 
             if (string.IsNullOrWhiteSpace(apiKey) && IsKeyRequired())
@@ -194,7 +225,8 @@ namespace AndroidSideloader.Utilities
             args = " --tpslimit 1 --tpslimit-burst 1 --retries 1 --low-level-retries 2";
             if (!string.IsNullOrWhiteSpace(apiKey))
             {
-                args += $" --header \"X-API-Key: {apiKey}\"";
+                // The :http: backend's "headers" option: a comma-separated name,value list. The key has no commas or quotes.
+                environment[RcloneHeadersVariable] = "X-API-Key," + apiKey;
             }
             return true;
         }
@@ -450,6 +482,12 @@ namespace AndroidSideloader.Utilities
                                 return FetchStatus.Failed;
                             }
 
+                            if (!IsValidApiKey(parsed.ApiKey))
+                            {
+                                Logger.Log("Mirror key endpoint returned an API key with unexpected characters; not using it.", LogLevel.ERROR);
+                                return FetchStatus.Failed;
+                            }
+
                             if (!string.IsNullOrWhiteSpace(parsed.BaseUri) && !IsValidMirrorUri(parsed.BaseUri, out _))
                             {
                                 Logger.Log($"Ignoring the non-https baseUri issued with the API key ({parsed.BaseUri}); using public.json's.", LogLevel.WARNING);
@@ -584,7 +622,7 @@ namespace AndroidSideloader.Utilities
             {
                 byte[] plain = ProtectedData.Unprotect(Convert.FromBase64String(blob), CacheEntropy, DataProtectionScope.CurrentUser);
                 CachedKey cached = JsonConvert.DeserializeObject<CachedKey>(Encoding.UTF8.GetString(plain));
-                if (cached == null || string.IsNullOrWhiteSpace(cached.ApiKey) || DateTime.UtcNow >= cached.ExpiresAt)
+                if (cached == null || !IsValidApiKey(cached.ApiKey) || DateTime.UtcNow >= cached.ExpiresAt)
                     return;
 
                 ActiveConfig config = _activeConfig;
