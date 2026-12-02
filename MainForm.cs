@@ -2562,6 +2562,30 @@ namespace AndroidSideloader
         private List<string> newGamesToUploadList = new List<string>();
 
         private readonly List<UpdateGameData> gamesToAskForUpdate = new List<UpdateGameData>();
+
+        internal enum InstalledRowState { None, Installed, UpdateAvailable, Ahead }
+
+        // Decides which list rows of one installed package are highlighted. Only the rows of the installed
+        // release are coloured; if that release isn't listed any more, the newest row stands in for it.
+        internal static InstalledRowState[] ClassifyInstalledRows(ulong installed, IList<ulong> rowVersions, out InstalledRowState packageState)
+        {
+            var states = new InstalledRowState[rowVersions.Count];
+            packageState = InstalledRowState.None;
+            if (states.Length == 0) return states;
+
+            ulong max = rowVersions.Max();
+            ulong target = rowVersions.Contains(installed) ? installed : max;
+            packageState = installed == max ? InstalledRowState.Installed
+                : installed < max ? InstalledRowState.UpdateAvailable
+                : InstalledRowState.Ahead;
+
+            for (int i = 0; i < states.Length; i++)
+            {
+                if (rowVersions[i] == target) states[i] = packageState;
+            }
+            return states;
+        }
+
         public static bool loaded = false;
         public static string rookienamelist;
         public static bool updates = false;
@@ -2743,34 +2767,6 @@ namespace AndroidSideloader
                 Logger.Log($"Version codes collected in {sw.ElapsedMilliseconds}ms");
                 sw.Restart();
 
-                // Precompute cloud max version per package
-                var cloudMaxVersionByPackage = new Dictionary<string, ulong>(SideloaderRCLONE.games.Count, StringComparer.OrdinalIgnoreCase);
-                foreach (var release in SideloaderRCLONE.games)
-                {
-                    string pkg = release[SideloaderRCLONE.PackageNameIndex];
-                    ulong v = 0;
-                    try
-                    {
-                        v = ulong.Parse(Utilities.StringUtilities.KeepOnlyNumbers(release[SideloaderRCLONE.VersionCodeIndex]));
-                    }
-                    catch
-                    {
-                        v = 0;
-                    }
-
-                    if (cloudMaxVersionByPackage.TryGetValue(pkg, out var existing))
-                    {
-                        if (v > existing) cloudMaxVersionByPackage[pkg] = v;
-                    }
-                    else
-                    {
-                        cloudMaxVersionByPackage[pkg] = v;
-                    }
-                }
-
-                Logger.Log($"Cloud versions precomputed in {sw.ElapsedMilliseconds}ms");
-                sw.Restart();
-
                 // Calculate popularity rankings
                 var popularityScores = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
 
@@ -2830,8 +2826,81 @@ namespace AndroidSideloader
                 // Process games on background thread
                 await Task.Run(() =>
                 {
-                    foreach (string[] release in SideloaderRCLONE.games)
+                    var games = SideloaderRCLONE.games;
+                    var skipRow = new bool[games.Count];
+                    var rowState = new InstalledRowState[games.Count];
+                    var installedRows = new Dictionary<string, List<int>>(StringComparer.OrdinalIgnoreCase);
+
+                    for (int i = 0; i < games.Count; i++)
                     {
+                        string[] release = games[i];
+                        string gameName = release[SideloaderRCLONE.GameNameIndex];
+
+                        // Skip a 0 MB entry when an MR-Fix version of the same game exists
+                        if (release.Length > 5 && StringUtilities.TryParseDouble(release[5], out double sizeInMB)
+                            && sizeInMB == 0
+                            && gameName.IndexOf(MrFixTag, StringComparison.OrdinalIgnoreCase) < 0
+                            && mrFixGames.Contains(gameName))
+                        {
+                            skipRow[i] = true;
+                            continue;
+                        }
+
+                        string packagename = release[SideloaderRCLONE.PackageNameIndex];
+                        if (!installedVersions.ContainsKey(packagename)) continue;
+
+                        if (!installedRows.TryGetValue(packagename, out var rows))
+                        {
+                            rows = new List<int>();
+                            installedRows[packagename] = rows;
+                        }
+                        rows.Add(i);
+                    }
+
+                    // Colour, count and prompt once per installed package, not once per row
+                    foreach (var entry in installedRows)
+                    {
+                        string packagename = entry.Key;
+                        ulong installedVersionInt = installedVersions[packagename];
+                        var rowVersions = entry.Value
+                            .Select(i => ulong.TryParse(StringUtilities.KeepOnlyNumbers(games[i][SideloaderRCLONE.VersionCodeIndex]), out ulong v) ? v : 0UL)
+                            .ToList();
+
+                        var states = ClassifyInstalledRows(installedVersionInt, rowVersions, out var packageState);
+                        for (int r = 0; r < states.Length; r++)
+                        {
+                            rowState[entry.Value[r]] = states[r];
+                        }
+
+                        if (packageState == InstalledRowState.Installed)
+                        {
+                            upToDateCount++;
+                        }
+                        else if (packageState == InstalledRowState.UpdateAvailable)
+                        {
+                            updateAvailableCount++;
+                        }
+                        else if (packageState == InstalledRowState.Ahead)
+                        {
+                            newerThanListCount++;
+
+                            // Only prompt for upload if not blacklisted
+                            if (!blacklistSet.Contains(packagename) && !updatesNotified && !isworking && updint < 6 && !settings.SubmittedUpdates.Contains(packagename))
+                            {
+                                either = true;
+                                updates = true;
+                                updint++;
+
+                                string RlsName = Sideloader.PackageNametoGameName(packagename);
+                                string GameName = Sideloader.gameNameToSimpleName(RlsName);
+                                gamesToAskForUpdate.Add(new UpdateGameData(GameName, packagename, installedVersionInt));
+                            }
+                        }
+                    }
+
+                    for (int i = 0; i < games.Count; i++)
+                    {
+                        string[] release = games[i];
                         string packagename = release[SideloaderRCLONE.PackageNameIndex];
                         rookieList.Add(packagename);
 
@@ -2841,77 +2910,22 @@ namespace AndroidSideloader
                             rookienameListBuilder.Append(gameName).Append('\n');
                         }
 
-                        var item = new ListViewItem(release);
-
-                        // Check if this is a 0 MB entry that should be excluded
-                        bool shouldSkip = false;
-                        if (release.Length > 5 && StringUtilities.TryParseDouble(release[5], out double sizeInMB))
-                        {
-                            // If size is 0 MB and this is not already an MR-Fix version
-                            if (sizeInMB == 0 && gameName.IndexOf("(MR-Fix)", StringComparison.OrdinalIgnoreCase) < 0)
-                            {
-                                // Check if there's an MR-Fix version of this game
-                                if (mrFixGames.Contains(gameName))
-                                {
-                                    shouldSkip = true;
-                                }
-                            }
-                        }
-
-                        if (shouldSkip)
+                        if (skipRow[i])
                         {
                             continue; // Skip this entry
                         }
 
-                        // Show the installed version
-                        ulong installedVersion = 0;
+                        var item = new ListViewItem(release);
 
-                        if (installedVersions.TryGetValue(packagename, out ulong installedVersionInt))
+                        switch (rowState[i])
                         {
-                            item.ForeColor = ColorInstalled;
-                            installedVersion = installedVersionInt;
-
-                            try
-                            {
-                                cloudMaxVersionByPackage.TryGetValue(packagename, out ulong cloudVersionInt);
-
-                                if (installedVersionInt == cloudVersionInt)
-                                {
-                                    upToDateCount++;
-                                }
-                                else if (installedVersionInt < cloudVersionInt)
-                                {
-                                    item.ForeColor = ColorUpdateAvailable;
-                                    updateAvailableCount++;
-                                }
-                                else if (installedVersionInt > cloudVersionInt)
-                                {
-                                    bool dontget = blacklistSet.Contains(packagename);
-
-                                    newerThanListCount++;
-                                    item.ForeColor = ColorDonateGame;
-
-                                    // Only prompt for upload if not blacklisted
-                                    if (!dontget && !updatesNotified && !isworking && updint < 6 && !settings.SubmittedUpdates.Contains(packagename))
-                                    {
-                                        either = true;
-                                        updates = true;
-                                        updint++;
-
-                                        string RlsName = Sideloader.PackageNametoGameName(packagename);
-                                        string GameName = Sideloader.gameNameToSimpleName(RlsName);
-                                        var gameData = new UpdateGameData(GameName, packagename, installedVersionInt);
-                                        gamesToAskForUpdate.Add(gameData);
-                                    }
-                                }
-                            }
-                            catch (Exception ex)
-                            {
-                                item.ForeColor = ColorError;
-                                Logger.Log($"An error occurred while rendering game {release[SideloaderRCLONE.GameNameIndex]} in ListView", LogLevel.ERROR);
-                                Logger.Log($"ExMsg: {ex.Message}", LogLevel.ERROR);
-                            }
+                            case InstalledRowState.Installed: item.ForeColor = ColorInstalled; break;
+                            case InstalledRowState.UpdateAvailable: item.ForeColor = ColorUpdateAvailable; break;
+                            case InstalledRowState.Ahead: item.ForeColor = ColorDonateGame; break;
                         }
+
+                        // Show the installed version on every row of an installed package
+                        installedVersions.TryGetValue(packagename, out ulong installedVersion);
 
                         if (installedVersion != 0)
                         {
