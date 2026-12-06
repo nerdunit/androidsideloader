@@ -36,7 +36,7 @@
     <UseShortFileNames>True</UseShortFileNames>
   </PropertyGroup>
   <PropertyGroup>
-    <IntermediateOutputPath>C:\Sideloader</IntermediateOutputPath>
+    <IntermediateOutputPath>obj\$(Configuration)\</IntermediateOutputPath>
   </PropertyGroup>
   <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|AnyCPU' ">
     <PlatformTarget>AnyCPU</PlatformTarget>
@@ -277,6 +277,7 @@
     <Compile Include="Utilities\Integrity.cs" />
     <Compile Include="Utilities\ProcessArgs.cs" />
     <Compile Include="Utilities\SafePaths.cs" />
+    <Compile Include="Utilities\MirrorFailure.cs" />
     <Compile Include="QuestForm.cs">
       <SubType>Form</SubType>
     </Compile>

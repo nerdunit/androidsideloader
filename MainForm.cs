@@ -4036,7 +4036,9 @@ namespace AndroidSideloader
                     return false;
                 }
 
-                remotesList.Invoke((MethodInvoker)delegate
+                // Marshal through the form rather than remotesList: the combo box's
+                // handle may not exist yet during startup, which made Invoke throw.
+                RunOnUiThread(() =>
                 {
                     _suppressMirrorRefresh = true;
                     try
@@ -4080,6 +4082,23 @@ namespace AndroidSideloader
             return success;
         }
 
+        /// <summary>
+        /// Runs the action on the UI thread, marshalling through the form (whose
+        /// handle exists once shown) instead of a child control that may not
+        /// have created its handle yet.
+        /// </summary>
+        private void RunOnUiThread(Action action)
+        {
+            if (InvokeRequired)
+            {
+                Invoke(action);
+            }
+            else
+            {
+                action();
+            }
+        }
+
         private void ShowError_QuotaExceeded(string message = null)
         {
             // Show the startup dialog so the user can reconfigure or go offline.
@@ -4091,7 +4110,11 @@ namespace AndroidSideloader
                 return;
             }
 
-            using (var startupDialog = new StartupDialog(message ?? "Config server is not reachable — check URL and your connection"))
+            string failureReason = message ?? Utilities.MirrorFailure.Describe();
+            Utilities.MirrorFailure.Clear();
+            Logger.Log($"All mirrors failed: {failureReason}", LogLevel.WARNING);
+
+            using (var startupDialog = new StartupDialog(failureReason))
             {
                 var dialogResult = startupDialog.ShowDialog(this);
 
