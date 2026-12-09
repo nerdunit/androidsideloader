@@ -7,7 +7,7 @@ namespace AndroidSideloader.Utilities
     internal static class MirrorFailure
     {
         private const string MsgAccessDenied =
-            "Mirror refused access (HTTP 403) — the API key in this build is missing or invalid";
+            "Mirror refused access — check the mirror credentials and permissions";
         private const string MsgQuota =
             "All mirrors are over quota — try again later or provide another config";
         private const string MsgUnreachable =
@@ -53,6 +53,11 @@ namespace AndroidSideloader.Utilities
             if (ContainsAny(err, "403 forbidden", "http error: 403", "401 unauthorized", "http error: 401"))
             {
                 return MsgAccessDenied;
+            }
+
+            if (ContainsAny(err, "context deadline exceeded", "client.timeout exceeded"))
+            {
+                return MsgUnreachable;
             }
 
             if (ContainsAny(err, "quota", "exceeded"))
