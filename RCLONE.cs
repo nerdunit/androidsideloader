@@ -158,6 +158,7 @@ namespace AndroidSideloader
             // Switch mirror upon matching error output.
             if (error.Contains("400 Bad Request") || error.Contains("cannot fetch token") || error.Contains("authError") || error.Contains("quota") || error.Contains("exceeded") || error.Contains("directory not found") || error.Contains("Failed to"))
             {
+                Utilities.MirrorFailure.Record(error);
                 if (MainForm._isManualMirrorSwitch)
                 {
                     // User-initiated mirror switch — don't cascade through mirrors,
@@ -414,6 +415,7 @@ namespace AndroidSideloader
                 || error.Contains("Failed to"))
             {
                 _ = Logger.Log(error, LogLevel.ERROR);
+                Utilities.MirrorFailure.Record(error);
                 return new ProcessOutput("Failed to fetch from public mirror.", "Failed to fetch from public mirror.");
             }
             else
