@@ -164,6 +164,7 @@
     <Reference Include="System.Core" />
     <Reference Include="System.DirectoryServices" />
     <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
     <Reference Include="System.Management" />
     <Reference Include="System.Numerics" />
     <Reference Include="System.Runtime.InteropServices.RuntimeInformation, Version=4.0.1.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a, processorArchitecture=MSIL">
@@ -184,6 +185,8 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="ADB.cs" />
+    <Compile Include="QuestApkRenamer.cs" />
+    <Compile Include="QuestApkRenamerForm.cs" />
     <Compile Include="AdbCommandForm.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -346,11 +349,17 @@
   </ItemGroup>
   <ItemGroup>
     <Content Include="changelog.txt" />
+    <Content Include="QuestApkRenamer.NOTICES.txt">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
     <Content Include="icon.ico" />
     <Content Include="ChangelogHistory.txt" />
     <None Include="Resources\battery.png" />
     <None Include="Resources\ajax-loader.gif" />
     <None Include="Resources\SearchGlass.PNG" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="packaging\bundle-quest-apk-renamer.ps1" />
   </ItemGroup>
   <ItemGroup>
     <BootstrapperPackage Include=".NETFramework,Version=v4.5.2">
@@ -386,4 +395,7 @@
   <Import Project="packages\Microsoft.Web.WebView2.1.0.2478.35\build\Microsoft.Web.WebView2.targets" Condition="Exists('packages\Microsoft.Web.WebView2.1.0.2478.35\build\Microsoft.Web.WebView2.targets')" />
   <Import Project="packages\Fody.6.8.1\build\Fody.targets" Condition="Exists('packages\Fody.6.8.1\build\Fody.targets')" />
   <Import Project="packages\Costura.Fody.5.7.0\build\Costura.Fody.targets" Condition="Exists('packages\Costura.Fody.5.7.0\build\Costura.Fody.targets')" />
+  <Target Name="BundleQuestApkRenamerTools" AfterTargets="Build" Condition="'$(DesignTimeBuild)' != 'true'">
+    <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\packaging\bundle-quest-apk-renamer.ps1&quot; -OutputDirectory &quot;$(TargetDir)QuestApkRenamer\tools&quot; -IntermediateDirectory &quot;$(IntermediateOutputPath)QuestApkRenamerTools&quot; -NoticesFile &quot;$(MSBuildProjectDirectory)\QuestApkRenamer.NOTICES.txt&quot;" />
+  </Target>
 </Project>

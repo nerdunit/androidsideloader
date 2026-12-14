@@ -8,6 +8,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -21,6 +22,7 @@ namespace AndroidSideloader
         public static string DeviceID = "";
         public static string package = "";
         public static bool wirelessadbON;
+        private static CancellationTokenSource _automaticRenameCancellation;
 
         // AdbClient for direct protocol communication
         private static AdbClient _adbClient;
@@ -185,7 +187,52 @@ namespace AndroidSideloader
             Action<float, TimeSpan?> progressCallback = null,
             Action<string> statusCallback = null,
             string packagename = "",
-            string gameName = "")
+            string gameName = "",
+            CancellationToken cancellationToken = default(CancellationToken),
+            bool skipAutomaticRename = false)
+        {
+            bool featureEnabled = QuestRenamerSettings.Current.Enabled && !skipAutomaticRename;
+            bool autoRename = QuestRenamerSettings.Current.AutoRenameBeforeInstall;
+            return await QuestApkRenamerRules.RouteInstallationAsync(featureEnabled, autoRename,
+                async token =>
+                {
+                    using (var linked = CancellationTokenSource.CreateLinkedTokenSource(token))
+                    {
+                        if (Interlocked.CompareExchange(ref _automaticRenameCancellation, linked, null) != null)
+                            return new ProcessOutput("", "Another automatic APK rename is already in progress. The original APK was not installed.");
+                        try
+                        {
+                            return await QuestApkRenamer.InstallAutomaticallyAsync(path, progressCallback, statusCallback, gameName, linked.Token).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            return new ProcessOutput("", "Automatic APK renaming was cancelled. The original APK was not installed.");
+                        }
+                        catch (Exception ex)
+                        {
+                            Logger.Log("Automatic APK rename/install failed: " + ex, LogLevel.ERROR);
+                            statusCallback?.Invoke("Automatic APK processing failed");
+                            return new ProcessOutput("", "Automatic APK processing failed; the original APK was not installed. " + ex.Message);
+                        }
+                        finally
+                        {
+                            Interlocked.CompareExchange(ref _automaticRenameCancellation, null, linked);
+                        }
+                    }
+                }, token => SideloadCoreAsync(path, progressCallback, statusCallback, packagename, gameName), cancellationToken).ConfigureAwait(false);
+        }
+
+        public static void CancelAutomaticPackageRename()
+        {
+            try { Interlocked.CompareExchange(ref _automaticRenameCancellation, null, null)?.Cancel(); } catch { }
+        }
+
+        private static async Task<ProcessOutput> SideloadCoreAsync(
+            string path,
+            Action<float, TimeSpan?> progressCallback,
+            Action<string> statusCallback,
+            string packagename,
+            string gameName)
         {
             statusCallback?.Invoke("Installing APK...");
             progressCallback?.Invoke(0, null);

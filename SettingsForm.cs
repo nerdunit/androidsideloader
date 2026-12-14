@@ -2,8 +2,10 @@
 using AndroidSideloader.Utilities;
 using JR.Utils.GUI.Forms;
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
@@ -13,10 +15,74 @@ namespace AndroidSideloader
     public partial class SettingsForm : Form
     {
         private static readonly SettingsManager _settings = SettingsManager.Instance;
+        private readonly ToggleSwitch _questApkRenamerToggle;
+        private readonly Panel _questApkRenamerOptions;
+        private readonly Dictionary<Control, int> _questShiftTargets = new Dictionary<Control, int>();
+        private readonly Dictionary<string, Control> _questOptionControls = new Dictionary<string, Control>();
+        private const int QuestOptionsHeight = 490;
+        private readonly int _questApkRenamerOptionsTop;
+        private bool _loadingQuestOptions;
 
         public SettingsForm()
         {
             InitializeComponent();
+
+            _questApkRenamerToggle = new ToggleSwitch
+            {
+                Name = "questApkRenamerEnabled",
+                Checked = false,
+                Location = new System.Drawing.Point(28, 98),
+                Size = new System.Drawing.Size(36, 18),
+                OnColor = System.Drawing.Color.FromArgb(93, 203, 173),
+                OffColor = System.Drawing.Color.FromArgb(60, 65, 75),
+                ThumbColor = System.Drawing.Color.White
+            };
+            var renamerLabel = new Label
+            {
+                Name = "questApkRenamerLabel",
+                Text = "Quest APK Renamer",
+                AutoSize = true,
+                ForeColor = System.Drawing.Color.White,
+                BackColor = System.Drawing.Color.Transparent,
+                Location = new System.Drawing.Point(70, 99),
+                Font = new System.Drawing.Font("Segoe UI", 9F),
+                Cursor = Cursors.Hand
+            };
+            renamerLabel.Click += (sender, args) => _questApkRenamerToggle.Checked = !_questApkRenamerToggle.Checked;
+            Controls.Add(renamerLabel);
+            Controls.Add(_questApkRenamerToggle);
+
+            _questApkRenamerOptions = new Panel
+            {
+                Name = "questApkRenamerOptions",
+                Location = new System.Drawing.Point(20, 122),
+                Size = new System.Drawing.Size(510, QuestOptionsHeight),
+                AutoScroll = true,
+                BackColor = System.Drawing.Color.FromArgb(20, 24, 29),
+                Visible = false
+            };
+            _questApkRenamerOptionsTop = _questApkRenamerOptions.Top;
+            BuildQuestApkRenamerOptions();
+            LoadQuestApkRenamerOptions();
+            Controls.Add(_questApkRenamerOptions);
+            Controls.SetChildIndex(_questApkRenamerOptions, 0);
+
+            int firstFollowingSectionTop = lblDownloadSection.Top;
+            int sectionGap = separator1.Top - toggleMessageBoxes.Bottom;
+            int sectionOffset = _questApkRenamerToggle.Bottom + sectionGap - separator1.Top;
+            separator1.Top += sectionOffset;
+            foreach (Control control in Controls)
+                if (control != _questApkRenamerToggle && control != renamerLabel && control != _questApkRenamerOptions && control != separator1 && control.Top >= firstFollowingSectionTop)
+                    control.Top += sectionOffset;
+
+            foreach (Control control in Controls)
+                if (control != _questApkRenamerToggle && control != renamerLabel && control != _questApkRenamerOptions && (control == separator1 || control.Top >= lblDownloadSection.Top))
+                    _questShiftTargets[control] = control.Top;
+            AutoScroll = true;
+
+            _questApkRenamerToggle.SetCheckedSilent(QuestRenamerSettings.Current.Enabled);
+            SetQuestApkRenamerExpanded(_questApkRenamerToggle.Checked);
+            _questApkRenamerToggle.CheckedChanged += QuestApkRenamerToggle_CheckedChanged;
 
             // Use same icon as the executable
             this.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
@@ -62,6 +128,8 @@ namespace AndroidSideloader
         private void initToolTips()
         {
             ToolTip toolTip = new ToolTip();
+            toolTip.SetToolTip(_questApkRenamerToggle, "Enable Quest APK Renamer and expand its settings");
+            toolTip.SetToolTip(Controls.Find("questApkRenamerLabel", false).FirstOrDefault(), "Enable Quest APK Renamer and expand its settings");
             toolTip.SetToolTip(toggleCheckForUpdates, "Check for available application updates on startup");
             toolTip.SetToolTip(lblCheckForUpdates, "Check for available application updates on startup");
             toolTip.SetToolTip(toggleMessageBoxes, "Show message boxes after every completed task");
@@ -98,6 +166,8 @@ namespace AndroidSideloader
             _settings.ShowAdultContent = toggleShowAdultContent.Checked;
             _settings.useProxy = toggleProxy.Checked;
 
+            SaveQuestApkRenamerOptions();
+
             if (Program.form != null)
             {
                 Program.form.SetTrailerVisibility(toggleTrailers.Checked);
@@ -106,6 +176,114 @@ namespace AndroidSideloader
             }
 
             _settings.Save();
+        }
+
+        private void QuestApkRenamerToggle_CheckedChanged(object sender, EventArgs e)
+        {
+            QuestRenamerSettings.Current.Enabled = _questApkRenamerToggle.Checked;
+            QuestRenamerSettings.Save();
+            SetQuestApkRenamerExpanded(_questApkRenamerToggle.Checked);
+            Program.form?.UpdateQuestRenamerAvailability();
+        }
+
+        private void SetQuestApkRenamerExpanded(bool expanded)
+        {
+            _questApkRenamerOptions.Visible = expanded;
+            int expansionOffset = expanded ? _questApkRenamerOptions.Height + 8 : 0;
+            int scrollOffset = -AutoScrollPosition.Y;
+            foreach (var target in _questShiftTargets)
+                target.Key.Top = target.Value + expansionOffset - scrollOffset;
+            int contentBottom = _questShiftTargets.Max(target => target.Value + target.Key.Height + expansionOffset);
+            if (expanded) contentBottom = Math.Max(contentBottom, _questApkRenamerOptionsTop + _questApkRenamerOptions.Height + 8);
+            AutoScrollMinSize = new System.Drawing.Size(0, Math.Max(ClientSize.Height, contentBottom));
+            if (expanded) LoadQuestApkRenamerOptions();
+            PerformLayout();
+        }
+
+        private void BuildQuestApkRenamerOptions()
+        {
+            int y = 8;
+            AddQuestOptionHeading("APK processing", ref y);
+            AddQuestOptionToggle("AutoRenameBeforeInstall", "Automatically rename package IDs before Rookie installs", QuestRenamerSettings.Current.AutoRenameBeforeInstall, ref y);
+            AddQuestOptionToggle("CopyObbs", "Copy associated OBB and game data", QuestRenamerSettings.Current.CopyObbs, ref y);
+            AddQuestOptionToggle("VerifyBuild", "Verify APK signature after build", QuestRenamerSettings.Current.VerifyBuild, ref y);
+            AddQuestOptionToggle("OlderFirmwarePatch", "Apply verified older-firmware loader patch", QuestRenamerSettings.Current.OlderFirmwarePatch, ref y);
+            AddQuestOptionToggle("AutomaticPreflight", "Check APK, manifest, and package IDs before build", QuestRenamerSettings.Current.AutomaticPreflight, ref y);
+            AddQuestOptionToggle("RenameJavaPackages", "Rename Java packages (unsafe; blocked with JNI libraries)", QuestRenamerSettings.Current.RenameJavaPackages, ref y);
+            y += 4;
+            AddQuestOptionHeading("Defaults", ref y);
+            AddQuestOptionText("Default package tag", "DefaultTag", ref y);
+            AddQuestOptionText("Output directory", "OutputDirectory", ref y);
+            AddQuestOptionText("Display name suffix", "LabelSuffix", ref y);
+            var replay = new Button { Name = "questReplayTutorial", Text = "Replay quick start", Location = new System.Drawing.Point(194, y + 4), Size = new System.Drawing.Size(130, 26), FlatStyle = FlatStyle.Flat, BackColor = System.Drawing.Color.FromArgb(50, 55, 65), ForeColor = System.Drawing.Color.White, Font = new System.Drawing.Font("Segoe UI", 9F), Cursor = Cursors.Hand };
+            replay.Click += (sender, args) => { if (_questApkRenamerToggle.Checked) ShowQuestQuickStart(); };
+            _questApkRenamerOptions.Controls.Add(replay);
+        }
+
+        private void AddQuestOptionHeading(string text, ref int y)
+        {
+            var heading = new Label { Text = text, AutoSize = true, Location = new System.Drawing.Point(12, y), ForeColor = System.Drawing.Color.FromArgb(93, 203, 173), Font = new System.Drawing.Font("Segoe UI", 9F, System.Drawing.FontStyle.Bold) };
+            _questApkRenamerOptions.Controls.Add(heading); y += 24;
+        }
+
+        private void AddQuestOptionToggle(string name, string text, bool initialValue, ref int y)
+        {
+            var toggle = new ToggleSwitch { Name = "questOption_" + name, Location = new System.Drawing.Point(18, y), Size = new System.Drawing.Size(36, 18), OnColor = System.Drawing.Color.FromArgb(93, 203, 173), OffColor = System.Drawing.Color.FromArgb(60, 65, 75), ThumbColor = System.Drawing.Color.White };
+            toggle.SetCheckedSilent(initialValue);
+            var label = new Label { Text = text, AutoSize = true, MaximumSize = new System.Drawing.Size(440, 0), Location = new System.Drawing.Point(64, y + 1), ForeColor = System.Drawing.Color.White, Font = new System.Drawing.Font("Segoe UI", 9F), Cursor = Cursors.Hand };
+            label.Click += (sender, args) => toggle.Checked = !toggle.Checked;
+            toggle.CheckedChanged += (sender, args) => SaveQuestApkRenamerOptions();
+            _questApkRenamerOptions.Controls.Add(toggle); _questApkRenamerOptions.Controls.Add(label); _questOptionControls[name] = toggle; y += 25;
+        }
+
+        private void AddQuestOptionText(string labelText, string name, ref int y)
+        {
+            var label = new Label { Text = labelText, AutoSize = false, Size = new System.Drawing.Size(174, 22), Location = new System.Drawing.Point(12, y + 2), ForeColor = System.Drawing.Color.White, Font = new System.Drawing.Font("Segoe UI", 9F), TextAlign = System.Drawing.ContentAlignment.MiddleLeft };
+            var field = new TextBox { Name = "questOption_" + name, Location = new System.Drawing.Point(194, y), Size = new System.Drawing.Size(292, 23), BackColor = System.Drawing.Color.FromArgb(40, 44, 52), BorderStyle = BorderStyle.FixedSingle, ForeColor = System.Drawing.Color.White, Font = new System.Drawing.Font("Segoe UI", 9F) };
+            field.Validated += (sender, args) => SaveQuestApkRenamerOptions();
+            _questApkRenamerOptions.Controls.Add(label); _questApkRenamerOptions.Controls.Add(field); _questOptionControls[name] = field; y += 27;
+        }
+
+        private void LoadQuestApkRenamerOptions()
+        {
+            _loadingQuestOptions = true;
+            var options = QuestRenamerSettings.Current;
+            foreach (var item in _questOptionControls)
+            {
+                var toggle = item.Value as ToggleSwitch;
+                if (toggle != null)
+                {
+                    var property = typeof(QuestRenamerOptions).GetProperty(item.Key);
+                    if (property != null) toggle.SetCheckedSilent((bool)property.GetValue(options));
+                }
+                else if (item.Value is TextBox field)
+                {
+                    var property = typeof(QuestRenamerOptions).GetProperty(item.Key);
+                    if (property != null) field.Text = (string)property.GetValue(options) ?? "";
+                }
+            }
+            _loadingQuestOptions = false;
+        }
+
+        private void SaveQuestApkRenamerOptions()
+        {
+            if (_loadingQuestOptions || _questOptionControls == null) return;
+            var options = QuestRenamerSettings.Current;
+            foreach (var item in _questOptionControls)
+            {
+                var property = typeof(QuestRenamerOptions).GetProperty(item.Key);
+                if (property == null) continue;
+                if (item.Value is ToggleSwitch toggle) property.SetValue(options, toggle.Checked);
+                else if (item.Value is TextBox field) property.SetValue(options, field.Text);
+            }
+            QuestRenamerSettings.Save();
+        }
+
+        private void ShowQuestQuickStart()
+        {
+            MessageBox.Show(this, "Choose an APK or game folder and inspect it. Review the package ID, then build and verify the signed APK. After confirmation, Rookie replaces the source folder and keeps the original in a sibling backup. Connect a Quest in Rookie to install the build. Export and securely back up each signing identity to allow future updates.", "Quest APK Renamer quick start", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            QuestRenamerSettings.Current.TutorialSeen = true;
+            QuestRenamerSettings.Save();
         }
 
         public void btnUploadDebug_click(object sender, EventArgs e)

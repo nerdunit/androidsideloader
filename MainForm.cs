@@ -123,6 +123,7 @@ namespace AndroidSideloader
             storedIpPath = Path.Combine(Environment.CurrentDirectory, "platform-tools", "StoredIP.txt");
             aaptPath = Path.Combine(Environment.CurrentDirectory, "platform-tools", "aapt.exe");
             InitializeComponent();
+            InitializeQuestApkRenamerEntry();
             this.Opacity = 0;
             InitializeModernPanels(); // Initialize modern rounded panels for notes and queue
             // Center the initial placeholder text in notes panel
@@ -3819,6 +3820,46 @@ namespace AndroidSideloader
             settingsForm.Show(Program.form);
         }
 
+        private Button _questApkRenamerButton;
+
+        private void InitializeQuestApkRenamerEntry()
+        {
+            _questApkRenamerButton = new Button
+            {
+                Name = "questApkRenamerButton",
+                Text = "QUEST APK RENAMER",
+                Dock = DockStyle.Top,
+                Height = settingsButton.Height,
+                FlatStyle = settingsButton.FlatStyle,
+                BackColor = settingsButton.BackColor,
+                ForeColor = settingsButton.ForeColor,
+                Font = settingsButton.Font,
+                TextAlign = settingsButton.TextAlign,
+                Padding = settingsButton.Padding,
+                Cursor = Cursors.Hand,
+                UseVisualStyleBackColor = settingsButton.UseVisualStyleBackColor,
+                Visible = QuestRenamerSettings.Current.Enabled
+            };
+            _questApkRenamerButton.FlatAppearance.BorderSize = settingsButton.FlatAppearance.BorderSize;
+            _questApkRenamerButton.FlatAppearance.MouseDownBackColor = settingsButton.FlatAppearance.MouseDownBackColor;
+            _questApkRenamerButton.Click += (sender, args) =>
+            {
+                if (!QuestRenamerSettings.Current.Enabled) return;
+                using (var form = new QuestApkRenamerForm()) form.ShowDialog(this);
+            };
+            leftNavContainer.Controls.Add(_questApkRenamerButton);
+            leftNavContainer.Controls.SetChildIndex(_questApkRenamerButton, 0);
+        }
+
+        public void UpdateQuestRenamerAvailability()
+        {
+            if (_questApkRenamerButton != null) _questApkRenamerButton.Visible = QuestRenamerSettings.Current.Enabled;
+            if (!QuestRenamerSettings.Current.Enabled)
+            {
+                foreach (var form in Application.OpenForms.OfType<QuestApkRenamerForm>().ToArray()) form.Close();
+            }
+        }
+
         private void aboutBtn_Click(object sender, EventArgs e)
         {
             string about = $@"
@@ -5334,6 +5375,7 @@ namespace AndroidSideloader
                 }
                 else
                 {
+                    ADB.CancelAutomaticPackageRename();
                     RCLONE.killRclone();
                 }
             }

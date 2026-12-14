@@ -66,3 +66,9 @@ We welcome contributions from the community. Please fork the repository, branch 
 ## License
 
 Rookie Sideloader is distributed under the **GNU General Public License v3.0** — any derivative work must also be made available as open source. See the [LICENSE](LICENSE) file for full details.
+
+## Credits
+
+The Quest APK Renamer integration adapts package ID validation, package-reference classification, Android manifest component handling, and expansion-file naming algorithms from [Quest APK Renamer](https://github.com/NotYetFound/Quest-APK-Renamer) by NotYetFound, licensed under the MIT License. The optional older-firmware patch uses a pinned, SHA-256-verified Oculus platform loader from [Event Horizon](https://github.com/veygax/eventhorizon) by Evan Lambert, also MIT licensed. Attribution and license texts are included in [QuestApkRenamer.NOTICES.txt](QuestApkRenamer.NOTICES.txt).
+
+The build automatically bundles pinned Apktool 3.0.3 and Uber APK Signer 1.3.0 (Apache License 2.0), plus an Eclipse Temurin 21.0.12+8 Windows x64 runtime (GNU General Public License v2 with the Classpath Exception). The optional firmware loader patch is bundled as well. Distribution builds place these verified tools beside the application in `QuestApkRenamer/tools`, keeping them offline-ready without enlarging the main executable. Notices, sources, and SHA-256 hashes are listed in [QuestApkRenamer.NOTICES.txt](QuestApkRenamer.NOTICES.txt).
