@@ -11,6 +11,8 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using File = AndroidSideloader.QuestApkLongPathFileAdapter;
+using Directory = AndroidSideloader.QuestApkLongPathDirectory;
 
 namespace AndroidSideloader
 {
@@ -463,7 +465,7 @@ namespace AndroidSideloader
 
                 // Get all files to push and calculate total size
                 var files = Directory.GetFiles(localPath, "*", SearchOption.AllDirectories);
-                long totalBytes = files.Sum(f => new FileInfo(f).Length);
+                long totalBytes = files.Sum(QuestApkLongPathFile.GetLength);
                 long transferredBytes = 0;
 
                 // Throttle UI updates to prevent lag
@@ -490,8 +492,7 @@ namespace AndroidSideloader
                         string remoteDir = remoteFilePath.Substring(0, remoteFilePath.LastIndexOf('/'));
                         ExecuteShellCommand(client, device, $"mkdir -p \"{remoteDir}\"");
 
-                        var fileInfo = new FileInfo(file);
-                        long fileSize = fileInfo.Length;
+                        long fileSize = QuestApkLongPathFile.GetLength(file);
                         long capturedTransferredBytes = transferredBytes;
 
                         Action<SyncProgressChangedEventArgs> progressHandler = (args) =>

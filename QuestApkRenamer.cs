@@ -13,6 +13,8 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using File = AndroidSideloader.QuestApkLongPathFileAdapter;
+using Directory = AndroidSideloader.QuestApkLongPathDirectory;
 
 namespace AndroidSideloader
 {
@@ -76,7 +78,7 @@ namespace AndroidSideloader
 
         public static bool HasLegacyOculusLoader(string apkPath)
         {
-            using (var archive = ZipFile.OpenRead(apkPath))
+            using (var archive = new ZipArchive(File.OpenRead(apkPath), ZipArchiveMode.Read))
                 return archive.Entries.Any(entry => string.Equals(entry.FullName.Replace('\\', '/').Trim('/'), "lib/arm64-v8a/libovrplatformloader.so", StringComparison.OrdinalIgnoreCase));
         }
 
@@ -205,7 +207,7 @@ namespace AndroidSideloader
         private const string SignerSha256 = "e1299fd6fcf4da527dd53735b56127e8ea922a321128123b9c32d619bba1d835";
         private const string LegacyLoaderSha256 = "1f6d43e6b7b82960efdaf6596953272c32022316375ddca1eddc56e15b026ca2";
         private static readonly SemaphoreSlim AutomaticInstallLock = new SemaphoreSlim(1, 1);
-        private static string BundledToolsRoot => Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "QuestApkRenamer", "tools");
+        private static string BundledToolsRoot => QuestApkRenamerBootstrapper.ToolsRoot;
         internal static string JavaPath => Path.Combine(BundledToolsRoot, "java", "bin", "java.exe");
         internal static string KeytoolPath => Path.Combine(BundledToolsRoot, "java", "bin", "keytool.exe");
         internal static string ApktoolPath => Path.Combine(BundledToolsRoot, "apktool_3.0.3.jar");
@@ -220,29 +222,33 @@ namespace AndroidSideloader
         public static Task EnsureToolsAsync(Action<string> log, CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
-            return Task.Run(() => VerifyBundledTools(token), token);
+            return Task.Run(() =>
+            {
+                QuestApkRenamerBootstrapper.EnsureReady(log, token);
+                VerifyBundledTools(token);
+            }, token);
         }
 
         private static void VerifyBundledTools(CancellationToken token)
         {
-            if (!Environment.Is64BitOperatingSystem) throw new PlatformNotSupportedException("The bundled Quest APK Renamer Java runtime targets Windows x64. A 64-bit Windows installation is required; no global Java runtime will be used.");
+            if (!Environment.Is64BitOperatingSystem) throw new PlatformNotSupportedException("The automatically prepared Quest APK Renamer Java runtime targets Windows x64. A 64-bit Windows installation is required; no global Java runtime will be used.");
             string manifest = Path.Combine(BundledToolsRoot, "bundle-manifest.sha256");
-            if (!File.Exists(manifest)) throw new FileNotFoundException("The bundled Quest APK Renamer tools are missing. Reinstall Rookie using its complete distribution package.", manifest);
+            if (!File.Exists(manifest)) throw new FileNotFoundException("The automatically prepared Quest APK Renamer tools are missing. Connect to the internet and retry setup.", manifest);
             foreach (string line in File.ReadAllLines(manifest))
             {
                 token.ThrowIfCancellationRequested();
                 if (string.IsNullOrWhiteSpace(line)) continue;
                 string[] fields = line.Split('\t');
-                if (fields.Length != 2 || !Regex.IsMatch(fields[0], "^[a-fA-F0-9]{64}$")) throw new InvalidDataException("The bundled Quest APK Renamer tool manifest is invalid. Reinstall Rookie using its complete distribution package.");
+                if (fields.Length != 2 || !Regex.IsMatch(fields[0], "^[a-fA-F0-9]{64}$")) throw new InvalidDataException("The automatically prepared Quest APK Renamer tool manifest is invalid. Retry setup while connected to the internet.");
                 string path = Path.GetFullPath(Path.Combine(BundledToolsRoot, fields[1].Replace('/', Path.DirectorySeparatorChar)));
                 if (!path.StartsWith(Path.GetFullPath(BundledToolsRoot) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) || !File.Exists(path) || !HashFile(path).Equals(fields[0], StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("A bundled Quest APK Renamer tool is missing or corrupted (" + fields[1] + "). Reinstall Rookie using its complete distribution package; no external tool will be downloaded or executed.");
+                    throw new InvalidDataException("An automatically prepared Quest APK Renamer tool is missing or corrupted (" + fields[1] + "). Retry setup while connected to the internet; no global or unverified tool will be used.");
             }
             string[] required = { JavaPath, KeytoolPath, ApktoolPath, SignerPath, Path.Combine(BundledToolsRoot, "libovrplatformloader.so") };
             if (required.Any(path => !File.Exists(path)))
-                throw new InvalidDataException("The bundled Quest APK Renamer tool set is incomplete. Reinstall Rookie using its complete distribution package.");
+                throw new InvalidDataException("The automatically prepared Quest APK Renamer tool set is incomplete. Retry setup while connected to the internet.");
             if (!HashFile(ApktoolPath).Equals(ApktoolSha256, StringComparison.OrdinalIgnoreCase) || !HashFile(SignerPath).Equals(SignerSha256, StringComparison.OrdinalIgnoreCase) || !HashFile(Path.Combine(BundledToolsRoot, "libovrplatformloader.so")).Equals(LegacyLoaderSha256, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("A bundled Quest APK Renamer tool failed its pinned SHA-256 check. Reinstall Rookie using its complete distribution package.");
+                throw new InvalidDataException("An automatically prepared Quest APK Renamer tool failed its pinned SHA-256 check. Retry setup while connected to the internet.");
         }
 
         private static string HashFile(string path)
@@ -284,8 +290,8 @@ namespace AndroidSideloader
         {
             string apk = ResolveApk(source);
             await EnsureToolsAsync(log, token).ConfigureAwait(false);
-            string work = Path.Combine(Path.GetTempPath(), "rookie-apk-inspect-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(work);
+            string work = QuestApkLongPathFile.CreateTemporaryWorkspace();
+            bool inspectionCompleted = false;
             try
             {
                 string decoded = Path.Combine(work, "decoded");
@@ -304,9 +310,18 @@ namespace AndroidSideloader
                 result.Obbs.AddRange(FindAssociatedObbs(folder, result.PackageId));
                 if (QuestApkRenamerRules.HasNativeLibraries(decoded)) result.Warnings.Add("Native libraries are present. Java class names will be kept unchanged to preserve JNI compatibility.");
                 result.Signing = "Original signing entries: " + ReadSigningEntries(apk);
+                inspectionCompleted = true;
                 return result;
             }
-            finally { try { Directory.Delete(work, true); } catch { } }
+            finally
+            {
+                if (inspectionCompleted)
+                {
+                    try { Directory.Delete(work, true); }
+                    catch (Exception ex) { log("Could not clean successful APK inspection workspace " + work + ": " + ex.Message); }
+                }
+                else log("APK inspection workspace preserved for diagnostics at: " + work);
+            }
         }
 
         private static IEnumerable<string> FindAssociatedObbs(string folder, string packageId)
@@ -327,7 +342,7 @@ namespace AndroidSideloader
 
         private static string ReadSigningEntries(string apk)
         {
-            using (var zip = ZipFile.OpenRead(apk)) return string.Join(", ", zip.Entries.Where(e => e.FullName.StartsWith("META-INF/", StringComparison.OrdinalIgnoreCase)).Select(e => e.FullName).Take(12));
+            using (var zip = new ZipArchive(File.OpenRead(apk), ZipArchiveMode.Read)) return string.Join(", ", zip.Entries.Where(e => e.FullName.StartsWith("META-INF/", StringComparison.OrdinalIgnoreCase)).Select(e => e.FullName).Take(12));
         }
 
         public static string ResolveApk(string source)
@@ -386,7 +401,7 @@ namespace AndroidSideloader
             var inspection = await InspectAsync(source, log, token).ConfigureAwait(false);
             if (QuestRenamerSettings.Current.AutomaticPreflight)
             {
-                using (var apk = ZipFile.OpenRead(inspection.ApkPath))
+                using (var apk = new ZipArchive(File.OpenRead(inspection.ApkPath), ZipArchiveMode.Read))
                 {
                     if (apk.Entries.Count == 0 || !apk.Entries.Any(entry => string.Equals(entry.FullName, "AndroidManifest.xml", StringComparison.OrdinalIgnoreCase))) throw new InvalidDataException("Preflight failed: APK archive is empty or has no AndroidManifest.xml.");
                 }
@@ -401,8 +416,9 @@ namespace AndroidSideloader
             if (Directory.Exists(output) && Directory.GetFileSystemEntries(output).Length > 0) throw new IOException("Output folder already exists and is not empty: " + output);
             Directory.CreateDirectory(Path.GetDirectoryName(output));
             string stage = output + ".staging-" + Guid.NewGuid().ToString("N");
-            string work = Path.Combine(Path.GetTempPath(), "rookie-apk-build-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(stage); Directory.CreateDirectory(work);
+            string work = QuestApkLongPathFile.CreateTemporaryWorkspace();
+            bool buildCompleted = false;
+            Directory.CreateDirectory(stage);
             try
             {
                 progress(5);
@@ -474,14 +490,28 @@ namespace AndroidSideloader
                 finalApk = Path.Combine(output, targetPackage + ".apk");
                 outObbs = outObbs.Select(p => Path.Combine(output, "obb", targetPackage, Path.GetFileName(p))).ToList();
                 progress(100);
-                return new RenamerResult { OutputFolder = output, ApkPath = finalApk, PackageId = targetPackage, Obbs = outObbs, ExtraFiles = extraFiles.Select(p => Path.Combine(output, targetPackage, p.Substring(Path.Combine(stage, targetPackage).Length).TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))).ToList() };
+                var result = new RenamerResult { OutputFolder = output, ApkPath = finalApk, PackageId = targetPackage, Obbs = outObbs, ExtraFiles = extraFiles.Select(p => Path.Combine(output, targetPackage, p.Substring(Path.Combine(stage, targetPackage).Length).TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))).ToList() };
+                buildCompleted = true;
+                return result;
             }
             catch
             {
-                try { if (Directory.Exists(stage)) Directory.Delete(stage, true); } catch { }
+                if (Directory.Exists(stage))
+                {
+                    try { Directory.Delete(stage, true); }
+                    catch (Exception cleanupError) { log("Could not clean failed APK staging folder " + stage + ": " + cleanupError.Message); }
+                }
                 throw;
             }
-            finally { try { if (Directory.Exists(work)) Directory.Delete(work, true); } catch { } }
+            finally
+            {
+                if (buildCompleted && Directory.Exists(work))
+                {
+                    try { Directory.Delete(work, true); }
+                    catch (Exception ex) { log("Could not clean successful APK build workspace " + work + ": " + ex.Message); }
+                }
+                else log("APK build workspace preserved for diagnostics at: " + work);
+            }
         }
 
         private static bool IsInside(string path, string root)
@@ -556,7 +586,7 @@ namespace AndroidSideloader
             {
                 var ext = Path.GetExtension(file).ToLowerInvariant();
                 if (ext != ".xml" && ext != ".smali" && ext != ".yml" && ext != ".txt" && ext != ".json") continue;
-                var info = new FileInfo(file); if (info.Length > 64L * 1024 * 1024) continue;
+                if (File.GetLength(file) > 64L * 1024 * 1024) continue;
                 string text = file.Equals(manifestPath, StringComparison.OrdinalIgnoreCase) ? manifest : File.ReadAllText(file);
                 List<string> savedManifest = null;
                 if (file.Equals(manifestPath, StringComparison.OrdinalIgnoreCase)) text = ProtectManifestValues(text, oldPackage, out savedManifest);
@@ -738,7 +768,7 @@ namespace AndroidSideloader
                 while ((count = input.Read(buffer, 0, buffer.Length)) > 0) { token.ThrowIfCancellationRequested(); output.Write(buffer, 0, count); sha.TransformBlock(buffer, 0, count, buffer, 0); }
                 sha.TransformFinalBlock(new byte[0], 0, 0);
             }
-            if (new FileInfo(source).Length != new FileInfo(destination).Length || !HashFile(destination).Equals(sourceHash, StringComparison.OrdinalIgnoreCase)) throw new IOException("SHA-256 output verification failed: " + destination);
+            if (File.GetLength(source) != File.GetLength(destination) || !HashFile(destination).Equals(sourceHash, StringComparison.OrdinalIgnoreCase)) throw new IOException("SHA-256 output verification failed: " + destination);
         }
 
         private static async Task<Tuple<string, string, string>> LoadOrCreateIdentity(string folder, string sourcePackage, string targetPackage, Action<string> log, CancellationToken token)
@@ -795,8 +825,8 @@ namespace AndroidSideloader
             };
             var files = new JObject
             {
-                ["keystore"] = new JObject { ["path"] = keyEntry, ["size"] = new FileInfo(key).Length, ["sha256"] = HashFile(key) },
-                ["metadata"] = new JObject { ["path"] = metadataEntry, ["size"] = new FileInfo(metadata).Length, ["sha256"] = HashFile(metadata) }
+                ["keystore"] = new JObject { ["path"] = keyEntry, ["size"] = File.GetLength(key), ["sha256"] = HashFile(key) },
+                ["metadata"] = new JObject { ["path"] = metadataEntry, ["size"] = File.GetLength(metadata), ["sha256"] = HashFile(metadata) }
             };
             var manifest = new JObject
             {
@@ -804,7 +834,7 @@ namespace AndroidSideloader
                 ["identities"] = new JArray(new JObject { ["profile"] = profile, ["files"] = files })
             };
             string temporary = destination + ".tmp";
-            using (var zip = ZipFile.Open(temporary, ZipArchiveMode.Create))
+            using (var zip = new ZipArchive(File.Create(temporary), ZipArchiveMode.Create))
             {
                 WriteZipText(zip.CreateEntry("library.json"), manifest.ToString(Formatting.Indented));
                 zip.CreateEntryFromFile(key, keyEntry);
@@ -821,7 +851,7 @@ namespace AndroidSideloader
             string stage = folder + ".restore-" + Guid.NewGuid().ToString("N"); Directory.CreateDirectory(stage);
             try
             {
-                using (var zip = ZipFile.OpenRead(archive))
+                using (var zip = new ZipArchive(File.OpenRead(archive), ZipArchiveMode.Read))
                 {
                     if (zip.Entries.Sum(e => e.Length) > 128L * 1024 * 1024) throw new InvalidDataException("Identity archive is too large.");
                     var libraryEntry = zip.GetEntry("library.json");

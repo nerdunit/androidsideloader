@@ -6,6 +6,8 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using File = AndroidSideloader.QuestApkLongPathFileAdapter;
+using Directory = AndroidSideloader.QuestApkLongPathDirectory;
 
 namespace AndroidSideloader
 {
@@ -135,7 +137,7 @@ namespace AndroidSideloader
         {
             var page = Page("Settings"); var table = CreateTable(page); table.ColumnStyles[0].Width = 210;
             AddRow(table, "Suggested package tag", tag); AddRow(table, "Default output directory", PathField(outputFolder));
-            AddRow(table, "Bundled tools", new Label { AutoSize = true, MaximumSize = new Size(720, 0), Text = "Pinned APK processing tools are included with Rookie and verified automatically before use." });
+            AddRow(table, "Tool setup", new Label { AutoSize = true, MaximumSize = new Size(720, 0), Text = "Pinned APK processing tools are prepared automatically on first launch and verified before use." });
             AddRow(table, "Display name suffix", suffix);
             olderFirmwarePatch.Text = "Replace legacy ARM64 Oculus loader with pinned Event Horizon loader (default off)"; AddRow(table, "Older firmware", olderFirmwarePatch);
             automaticPreflight.Text = "Check APK archive, manifest, and package IDs before building (default on)"; AddRow(table, "Preflight", automaticPreflight);

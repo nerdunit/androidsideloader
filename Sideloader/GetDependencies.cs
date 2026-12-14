@@ -107,6 +107,22 @@ namespace AndroidSideloader
 
             // Download WebView2 runtime if needed
             downloadWebView2Runtime();
+
+            // Quest APK Renamer tools are kept in the current user's data directory,
+            // separate from settings and signing identities. The main Rookie download
+            // remains a single executable; unavailable network leaves Rookie usable,
+            // while Renamer operations will retry setup and explain any missing tool.
+            try
+            {
+                QuestApkRenamerBootstrapper.EnsureReady(message => _ = Logger.Log(message), System.Threading.CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                _ = Logger.Log("Quest APK Renamer first-launch setup failed: " + ex, LogLevel.ERROR);
+                _ = FlexibleMessageBox.Show(Program.form,
+                    "Quest APK Renamer setup could not finish. Rookie will continue to start, but APK rewriting will remain unavailable until setup succeeds.\n\n" + ex.Message,
+                    "Quest APK Renamer setup");
+            }
         }
 
         // Downloads a file using the DNS fallback proxy if active

@@ -30,7 +30,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-External tools bundled by the application build
+External tools prepared automatically on first launch
 ----------------------------------------
 
 Apktool 3.0.3
@@ -48,13 +48,14 @@ License: GNU General Public License v2 with the Classpath Exception
 Source: https://github.com/adoptium/temurin21-binaries
 Pinned SHA-256: 9ba963ee2371874a74185d18bc7bb2ab9407df7683300855ed7606e0662321d0
 
-The build packaging step downloads these pinned versions, verifies every source
-asset against its SHA-256 digest before extraction or inclusion, and places the
-tools in the separate QuestApkRenamer/tools distribution directory. Runtime use
-is offline and verifies the packaged manifest and pinned JAR and loader hashes.
-Temurin legal notices are retained under the bundled Java runtime's legal folder;
-tool JAR license and notice files are extracted into the bundled licenses folder.
-The main Rookie executable is not enlarged with the Java runtime or APK tools.
+Rookie downloads these pinned versions from the listed official project sources,
+verifies each download against its pinned SHA-256 digest before extraction or
+installation, and prepares them under the current user's local application data
+directory in RookieSideloader/QuestApkRenamer/tools. After setup, runtime use is
+offline and verifies the installed manifest and pinned JAR and loader hashes.
+Temurin legal notices are retained under the user data tools/licenses directory;
+tool JAR license and notice files are extracted there as well. The main Rookie
+executable is not enlarged with the Java runtime or APK tools.
 
 Optional older-firmware Oculus platform loader
 -----------------------------------------------
