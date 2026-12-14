@@ -1,0 +1,5 @@
+RSL 3.3
+
+- Feat: Add api key header support
+- Fix: invalid variable reference
+- Chore: bump target framework version

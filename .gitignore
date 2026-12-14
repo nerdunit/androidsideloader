@@ -1,0 +1,9 @@
+*.pdb
+*.xml
+*.xsd
+AndroidSideloader.csproj.user
+.env
+
+.vs/
+bin/
+packages/
