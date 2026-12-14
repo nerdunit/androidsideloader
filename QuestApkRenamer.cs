@@ -127,17 +127,8 @@ namespace AndroidSideloader
         public bool VerifyBuild { get; set; } = true;
         public bool OlderFirmwarePatch { get; set; }
         public bool AutomaticPreflight { get; set; } = true;
-        public bool KeyBackupReminder { get; set; } = true;
-        public bool BackupReminderShown { get; set; }
-        public bool ChangeDisplayName { get; set; }
         public string LabelSuffix { get; set; } = "";
         public bool RenameJavaPackages { get; set; }
-        public bool ReplaceSource { get; set; }
-        public bool DeleteSourceAfterInstall { get; set; }
-        public string JavaPath { get; set; } = "";
-        public string ApktoolPath { get; set; } = "";
-        public string SignerPath { get; set; } = "";
-        public string KeytoolPath { get; set; } = "";
         public string LastSourceFolder { get; set; } = "";
         public string PreferredDevice { get; set; } = "";
         public bool TutorialSeen { get; set; }
