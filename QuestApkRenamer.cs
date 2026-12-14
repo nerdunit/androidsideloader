@@ -201,15 +201,15 @@ namespace AndroidSideloader
 
     internal static class QuestApkRenamer
     {
-        private const string ApktoolUrl = "https://github.com/iBotPeaches/Apktool/releases/download/v3.0.3/apktool_3.0.3.jar";
         private const string ApktoolSha256 = "dbf930b076c6b9be08d57c449cacefc3bdd6b71ebd59b3066fc0e1f5b14f9423";
-        private const string SignerUrl = "https://github.com/patrickfav/uber-apk-signer/releases/download/v1.3.0/uber-apk-signer-1.3.0.jar";
         private const string SignerSha256 = "e1299fd6fcf4da527dd53735b56127e8ea922a321128123b9c32d619bba1d835";
-        private const string JavaUrl = "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.12%2B8/OpenJDK21U-jdk_x64_windows_hotspot_21.0.12_8.zip";
-        private const string JavaSha256 = "9ba963ee2371874a74185d18bc7bb2ab9407df7683300855ed7606e0662321d0";
         private const string LegacyLoaderSha256 = "1f6d43e6b7b82960efdaf6596953272c32022316375ddca1eddc56e15b026ca2";
-        private const string LegacyLoaderUrl = "https://raw.githubusercontent.com/veygax/eventhorizon/9ffe7009ae10601bf72ed57455d31ef051495f84/app/src/main/assets/ovrplatform/libovrplatformloader.so";
         private static readonly SemaphoreSlim AutomaticInstallLock = new SemaphoreSlim(1, 1);
+        private static string BundledToolsRoot => Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "QuestApkRenamer", "tools");
+        internal static string JavaPath => Path.Combine(BundledToolsRoot, "java", "bin", "java.exe");
+        internal static string KeytoolPath => Path.Combine(BundledToolsRoot, "java", "bin", "keytool.exe");
+        internal static string ApktoolPath => Path.Combine(BundledToolsRoot, "apktool_3.0.3.jar");
+        internal static string SignerPath => Path.Combine(BundledToolsRoot, "uber-apk-signer-1.3.0.jar");
         public static bool ValidPackageId(string value) => QuestApkRenamerRules.IsValidPackageId(value);
 
         public static string SuggestPackageId(string source, string tag)
@@ -217,119 +217,32 @@ namespace AndroidSideloader
             return QuestApkRenamerRules.SuggestPackageId(source, tag);
         }
 
-        public static async Task EnsureToolsAsync(Action<string> log, CancellationToken token)
+        public static Task EnsureToolsAsync(Action<string> log, CancellationToken token)
         {
-            var options = QuestRenamerSettings.Current;
-            string tools = Path.Combine(QuestRenamerSettings.DataRoot, "tools");
-            Directory.CreateDirectory(tools);
-            if (string.IsNullOrWhiteSpace(options.ApktoolPath))
-            {
-                options.ApktoolPath = Path.Combine(tools, "apktool.jar");
-                await DownloadVerifiedAsync(ApktoolUrl, options.ApktoolPath, ApktoolSha256, log, token).ConfigureAwait(false);
-            }
-            if (string.IsNullOrWhiteSpace(options.SignerPath))
-            {
-                options.SignerPath = Path.Combine(tools, "uber-apk-signer.jar");
-                await DownloadVerifiedAsync(SignerUrl, options.SignerPath, SignerSha256, log, token).ConfigureAwait(false);
-            }
-            if (string.IsNullOrWhiteSpace(options.JavaPath)) options.JavaPath = FindExecutable("java.exe", "java");
-            if (string.IsNullOrWhiteSpace(options.KeytoolPath)) options.KeytoolPath = FindExecutable("keytool.exe", "keytool");
-            if (!File.Exists(options.JavaPath) || !File.Exists(options.KeytoolPath))
-            {
-                await InstallJavaRuntimeAsync(tools, log, token).ConfigureAwait(false);
-                if (!File.Exists(options.JavaPath)) options.JavaPath = Path.Combine(tools, "java", "bin", "java.exe");
-                if (!File.Exists(options.KeytoolPath)) options.KeytoolPath = Path.Combine(tools, "java", "bin", "keytool.exe");
-            }
-            QuestRenamerSettings.Save();
-            if (!File.Exists(options.JavaPath)) throw new FileNotFoundException("Java is required. Install a JDK/JRE and set its java.exe path in Quest APK Renamer settings.");
-            if (!File.Exists(options.KeytoolPath)) throw new FileNotFoundException("Java keytool is required. Install a JDK and set its keytool.exe path in settings.");
-            if (!File.Exists(options.ApktoolPath) || !File.Exists(options.SignerPath)) throw new FileNotFoundException("Apktool or the APK signer is missing. Use Repair tools in Quest APK Renamer settings.");
+            token.ThrowIfCancellationRequested();
+            return Task.Run(() => VerifyBundledTools(token), token);
         }
 
-        public static async Task RepairToolsAsync(Action<string> log, CancellationToken token)
+        private static void VerifyBundledTools(CancellationToken token)
         {
-            var options = QuestRenamerSettings.Current;
-            string tools = Path.Combine(QuestRenamerSettings.DataRoot, "tools");
-            Directory.CreateDirectory(tools);
-            options.ApktoolPath = Path.Combine(tools, "apktool.jar");
-            options.SignerPath = Path.Combine(tools, "uber-apk-signer.jar");
-            await DownloadVerifiedAsync(ApktoolUrl, options.ApktoolPath, ApktoolSha256, log, token).ConfigureAwait(false);
-            await DownloadVerifiedAsync(SignerUrl, options.SignerPath, SignerSha256, log, token).ConfigureAwait(false);
-            await InstallJavaRuntimeAsync(tools, log, token).ConfigureAwait(false);
-            options.JavaPath = Path.Combine(tools, "java", "bin", "java.exe");
-            options.KeytoolPath = Path.Combine(tools, "java", "bin", "keytool.exe");
-            QuestRenamerSettings.Save();
-        }
-
-        private static async Task InstallJavaRuntimeAsync(string tools, Action<string> log, CancellationToken token)
-        {
-            string archive = Path.Combine(tools, "temurin-jdk-21.0.12.zip");
-            await DownloadVerifiedAsync(JavaUrl, archive, JavaSha256, log, token).ConfigureAwait(false);
-            string stage = Path.Combine(tools, "runtime-stage-" + Guid.NewGuid().ToString("N"));
-            string linked = Path.Combine(tools, "java-stage-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(stage);
-            try
+            if (!Environment.Is64BitOperatingSystem) throw new PlatformNotSupportedException("The bundled Quest APK Renamer Java runtime targets Windows x64. A 64-bit Windows installation is required; no global Java runtime will be used.");
+            string manifest = Path.Combine(BundledToolsRoot, "bundle-manifest.sha256");
+            if (!File.Exists(manifest)) throw new FileNotFoundException("The bundled Quest APK Renamer tools are missing. Reinstall Rookie using its complete distribution package.", manifest);
+            foreach (string line in File.ReadAllLines(manifest))
             {
-                log("Extracting the SHA-256 verified Java runtime archive.");
-                using (var zip = ZipFile.OpenRead(archive))
-                {
-                    string root = Path.GetFullPath(stage) + Path.DirectorySeparatorChar;
-                    foreach (var entry in zip.Entries)
-                    {
-                        token.ThrowIfCancellationRequested();
-                        string target = Path.GetFullPath(Path.Combine(stage, entry.FullName.Replace('/', Path.DirectorySeparatorChar)));
-                        if (!target.StartsWith(root, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Java runtime archive contains an unsafe path.");
-                        if (entry.FullName.EndsWith("/", StringComparison.Ordinal) || entry.FullName.EndsWith("\\", StringComparison.Ordinal)) Directory.CreateDirectory(target);
-                        else { Directory.CreateDirectory(Path.GetDirectoryName(target)); using (var input = entry.Open()) using (var output = File.Create(target)) input.CopyTo(output); }
-                    }
-                }
-                string jlink = Directory.GetFiles(stage, "jlink.exe", SearchOption.AllDirectories).FirstOrDefault();
-                if (jlink == null) throw new FileNotFoundException("The verified Java archive did not contain jlink.exe.");
-                log("Creating the Java runtime needed by Apktool, signing, and identity management.");
-                await RunAsync(jlink, new[] { "--add-modules", "java.base,java.desktop,java.logging", "--strip-debug", "--no-header-files", "--no-man-pages", "--compress=2", "--output", linked }, Path.GetDirectoryName(jlink), log, token).ConfigureAwait(false);
-                if (!File.Exists(Path.Combine(linked, "bin", "java.exe")) || !File.Exists(Path.Combine(linked, "bin", "keytool.exe"))) throw new InvalidDataException("The created Java runtime is missing java.exe or keytool.exe.");
-                string destination = Path.Combine(tools, "java"); string previous = destination + ".previous-" + Guid.NewGuid().ToString("N");
-                if (Directory.Exists(destination)) Directory.Move(destination, previous);
-                try { Directory.Move(linked, destination); }
-                catch { if (Directory.Exists(previous) && !Directory.Exists(destination)) Directory.Move(previous, destination); throw; }
-                try { if (Directory.Exists(previous)) Directory.Delete(previous, true); } catch { log("A previous managed Java runtime remains at " + previous); }
-                try { File.Delete(archive); } catch { }
+                token.ThrowIfCancellationRequested();
+                if (string.IsNullOrWhiteSpace(line)) continue;
+                string[] fields = line.Split('\t');
+                if (fields.Length != 2 || !Regex.IsMatch(fields[0], "^[a-fA-F0-9]{64}$")) throw new InvalidDataException("The bundled Quest APK Renamer tool manifest is invalid. Reinstall Rookie using its complete distribution package.");
+                string path = Path.GetFullPath(Path.Combine(BundledToolsRoot, fields[1].Replace('/', Path.DirectorySeparatorChar)));
+                if (!path.StartsWith(Path.GetFullPath(BundledToolsRoot) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) || !File.Exists(path) || !HashFile(path).Equals(fields[0], StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("A bundled Quest APK Renamer tool is missing or corrupted (" + fields[1] + "). Reinstall Rookie using its complete distribution package; no external tool will be downloaded or executed.");
             }
-            finally { try { if (Directory.Exists(stage)) Directory.Delete(stage, true); } catch { } try { if (Directory.Exists(linked)) Directory.Delete(linked, true); } catch { } }
-        }
-
-        private static string FindExecutable(string exe, string command)
-        {
-            string javaHome = Environment.GetEnvironmentVariable("JAVA_HOME");
-            if (!string.IsNullOrWhiteSpace(javaHome))
-            {
-                string candidate = Path.Combine(javaHome, "bin", exe);
-                if (File.Exists(candidate)) return candidate;
-            }
-            foreach (string dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
-            {
-                try { string candidate = Path.Combine(dir.Trim('"'), exe); if (File.Exists(candidate)) return candidate; } catch { }
-            }
-            return command;
-        }
-
-        private static async Task DownloadVerifiedAsync(string url, string destination, string expectedHash, Action<string> log, CancellationToken token)
-        {
-            if (File.Exists(destination) && HashFile(destination).Equals(expectedHash, StringComparison.OrdinalIgnoreCase)) return;
-            log("Downloading verified APK processing tool: " + Path.GetFileName(destination));
-            string staging = destination + ".download";
-            using (var client = new System.Net.Http.HttpClient())
-            using (var response = await client.GetAsync(url, System.Net.Http.HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false))
-            {
-                response.EnsureSuccessStatusCode();
-                using (var input = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
-                using (var output = new FileStream(staging, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true))
-                    await input.CopyToAsync(output, 81920, token).ConfigureAwait(false);
-            }
-            if (!HashFile(staging).Equals(expectedHash, StringComparison.OrdinalIgnoreCase)) { File.Delete(staging); throw new InvalidDataException("Downloaded tool failed SHA-256 verification: " + destination); }
-            if (File.Exists(destination)) File.Delete(destination);
-            File.Move(staging, destination);
-            log("Tool installed and SHA-256 verified.");
+            string[] required = { JavaPath, KeytoolPath, ApktoolPath, SignerPath, Path.Combine(BundledToolsRoot, "libovrplatformloader.so") };
+            if (required.Any(path => !File.Exists(path)))
+                throw new InvalidDataException("The bundled Quest APK Renamer tool set is incomplete. Reinstall Rookie using its complete distribution package.");
+            if (!HashFile(ApktoolPath).Equals(ApktoolSha256, StringComparison.OrdinalIgnoreCase) || !HashFile(SignerPath).Equals(SignerSha256, StringComparison.OrdinalIgnoreCase) || !HashFile(Path.Combine(BundledToolsRoot, "libovrplatformloader.so")).Equals(LegacyLoaderSha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("A bundled Quest APK Renamer tool failed its pinned SHA-256 check. Reinstall Rookie using its complete distribution package.");
         }
 
         private static string HashFile(string path)
@@ -376,7 +289,7 @@ namespace AndroidSideloader
             try
             {
                 string decoded = Path.Combine(work, "decoded");
-                await RunAsync(QuestRenamerSettings.Current.JavaPath, new[] { "-jar", QuestRenamerSettings.Current.ApktoolPath, "d", "-f", "--no-src", apk, "-o", decoded }, work, log, token).ConfigureAwait(false);
+                await RunAsync(JavaPath, new[] { "-jar", ApktoolPath, "d", "-f", "--no-src", apk, "-o", decoded }, work, log, token).ConfigureAwait(false);
                 string manifest = File.ReadAllText(Path.Combine(decoded, "AndroidManifest.xml"));
                 var match = Regex.Match(manifest, "<manifest\\b[^>]*\\bpackage=\"([^\"]+)\"", RegexOptions.IgnoreCase);
                 if (!match.Success || !ValidPackageId(match.Groups[1].Value)) throw new InvalidDataException("Apktool did not find a valid package ID in AndroidManifest.xml.");
@@ -494,14 +407,13 @@ namespace AndroidSideloader
             {
                 progress(5);
                 string decoded = Path.Combine(work, "decoded");
-                await RunAsync(QuestRenamerSettings.Current.JavaPath, new[] { "-jar", QuestRenamerSettings.Current.ApktoolPath, "d", "-f", inspection.ApkPath, "-o", decoded }, work, log, token).ConfigureAwait(false);
+                await RunAsync(JavaPath, new[] { "-jar", ApktoolPath, "d", "-f", inspection.ApkPath, "-o", decoded }, work, log, token).ConfigureAwait(false);
                 progress(26);
                 RewriteDecoded(decoded, inspection.PackageId, targetPackage, QuestRenamerSettings.Current.RenameJavaPackages, log);
                 ApplyLabel(decoded, inspection, QuestRenamerSettings.Current, appLabel, log);
                 if (QuestRenamerSettings.Current.OlderFirmwarePatch && QuestApkRenamerRules.HasLegacyOculusLoader(inspection.ApkPath))
                 {
-                    string patch = Path.Combine(QuestRenamerSettings.DataRoot, "tools", "libovrplatformloader.so");
-                    await DownloadVerifiedAsync(LegacyLoaderUrl, patch, LegacyLoaderSha256, log, token).ConfigureAwait(false);
+                    string patch = Path.Combine(BundledToolsRoot, "libovrplatformloader.so");
                     QuestApkRenamerRules.ApplyVerifiedOculusLoaderPatch(decoded, patch, LegacyLoaderSha256);
                     log("Applied verified older-firmware Oculus loader compatibility patch.");
                 }
@@ -513,17 +425,18 @@ namespace AndroidSideloader
                 }
                 progress(42);
                 string unsigned = Path.Combine(work, "rebuilt.apk");
-                await RunAsync(QuestRenamerSettings.Current.JavaPath, new[] { "-jar", QuestRenamerSettings.Current.ApktoolPath, "b", decoded, "-o", unsigned }, work, log, token).ConfigureAwait(false);
+                await RunAsync(JavaPath, new[] { "-jar", ApktoolPath, "b", decoded, "-o", unsigned }, work, log, token).ConfigureAwait(false);
                 if (!File.Exists(unsigned)) throw new IOException("Apktool finished without creating an APK.");
                 progress(65);
                 string identityRoot = Path.Combine(QuestRenamerSettings.DataRoot, "identities", targetPackage);
                 var identity = await LoadOrCreateIdentity(identityRoot, inspection.PackageId, targetPackage, log, token).ConfigureAwait(false);
                 string signedFolder = Path.Combine(work, "signed"); Directory.CreateDirectory(signedFolder);
-                await RunAsync(QuestRenamerSettings.Current.JavaPath, new[] { "-jar", QuestRenamerSettings.Current.SignerPath, "--apks", unsigned, "--out", signedFolder, "--ks", identity.Item1, "--ksAlias", identity.Item2, "--ksPass", identity.Item3, "--ksKeyPass", identity.Item3, "--allowResign" }, work, log, token).ConfigureAwait(false);
+                await RunAsync(JavaPath, new[] { "-jar", SignerPath, "--apks", unsigned, "--out", signedFolder, "--ks", identity.Item1, "--ksAlias", identity.Item2, "--ksPass", identity.Item3, "--ksKeyPass", identity.Item3, "--allowResign" }, work, log, token).ConfigureAwait(false);
                 string signedApk = Directory.GetFiles(signedFolder, "*.apk").FirstOrDefault();
                 if (signedApk == null) throw new IOException("APK signer did not produce an APK.");
-                if (QuestRenamerSettings.Current.VerifyBuild || forceSignatureVerification)
-                    await RunAsync(QuestRenamerSettings.Current.JavaPath, new[] { "-jar", QuestRenamerSettings.Current.SignerPath, "--apks", signedApk, "--onlyVerify" }, work, log, token).ConfigureAwait(false);
+                bool signatureVerified = QuestRenamerSettings.Current.VerifyBuild || forceSignatureVerification;
+                if (signatureVerified)
+                    await RunAsync(JavaPath, new[] { "-jar", SignerPath, "--apks", signedApk, "--onlyVerify" }, work, log, token).ConfigureAwait(false);
                 progress(80);
                 string finalApk = Path.Combine(stage, targetPackage + ".apk"); File.Copy(signedApk, finalApk);
                 var outObbs = new List<string>();
@@ -553,7 +466,7 @@ namespace AndroidSideloader
                         Directory.CreateDirectory(Path.GetDirectoryName(destination)); CopyAndHash(file, destination, token); extraFiles.Add(destination);
                     }
                 }
-                File.WriteAllText(Path.Combine(stage, "build-report.json"), JsonConvert.SerializeObject(new { source = inspection.ApkPath, originalPackage = inspection.PackageId, packageId = targetPackage, apkSha256 = HashFile(finalApk), builtUtc = DateTime.UtcNow }, Formatting.Indented));
+                File.WriteAllText(Path.Combine(stage, "build-report.json"), JsonConvert.SerializeObject(new { source = inspection.ApkPath, originalPackage = inspection.PackageId, packageId = targetPackage, apkSha256 = HashFile(finalApk), signatureVerified, builtUtc = DateTime.UtcNow }, Formatting.Indented));
                 progress(95);
                 token.ThrowIfCancellationRequested();
                 if (Directory.Exists(output)) Directory.Delete(output, true);
@@ -576,6 +489,56 @@ namespace AndroidSideloader
             string full = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
             string basePath = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
             return full.StartsWith(basePath, StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static void ValidateSourceReplacementPaths(string sourceRoot, string stagingFolder)
+        {
+            sourceRoot = Path.GetFullPath(sourceRoot);
+            stagingFolder = Path.GetFullPath(stagingFolder);
+            string driveRoot = (Path.GetPathRoot(sourceRoot) ?? "").TrimEnd(Path.DirectorySeparatorChar);
+            if (sourceRoot.TrimEnd(Path.DirectorySeparatorChar).Equals(driveRoot, StringComparison.OrdinalIgnoreCase) ||
+                sourceRoot.Equals(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("The selected source folder is too broad to replace safely.");
+            if (!Directory.Exists(sourceRoot) || IsInside(stagingFolder, sourceRoot) || IsInside(sourceRoot, stagingFolder))
+                throw new InvalidDataException("The source and verified build folders are missing or overlap.");
+        }
+
+        public static string ReplaceSourceFolderAfterVerifiedBuild(string sourceRoot, string stagingFolder, RenamerResult result)
+        {
+            sourceRoot = Path.GetFullPath(sourceRoot);
+            stagingFolder = Path.GetFullPath(stagingFolder);
+            ValidateSourceReplacementPaths(sourceRoot, stagingFolder);
+            if (!Directory.Exists(stagingFolder)) throw new InvalidDataException("The source and verified build folders are missing or overlap.");
+            if (result == null || !Path.GetFullPath(result.OutputFolder).Equals(stagingFolder, StringComparison.OrdinalIgnoreCase) || !File.Exists(result.ApkPath))
+                throw new InvalidDataException("The verified build result is incomplete; the source folder was left untouched.");
+
+            string reportPath = Path.Combine(stagingFolder, "build-report.json");
+            JObject report;
+            try { report = JObject.Parse(File.ReadAllText(reportPath)); }
+            catch { throw new InvalidDataException("The build verification report is missing or invalid; the source folder was left untouched."); }
+            string reportedPackage = (string)report["packageId"];
+            string reportedHash = (string)report["apkSha256"];
+            if (report.Value<bool?>("signatureVerified") != true || !string.Equals(reportedPackage, result.PackageId, StringComparison.Ordinal) ||
+                !HashFile(result.ApkPath).Equals(reportedHash, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("The APK build or signature verification could not be confirmed; the source folder was left untouched.");
+
+            string backup = sourceRoot + " - Original Backup " + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff") + "-" + Guid.NewGuid().ToString("N").Substring(0, 8);
+            Directory.Move(sourceRoot, backup);
+            try { Directory.Move(stagingFolder, sourceRoot); }
+            catch (Exception replaceError)
+            {
+                try
+                {
+                    if (!Directory.Exists(sourceRoot) && Directory.Exists(backup)) Directory.Move(backup, sourceRoot);
+                }
+                catch (Exception restoreError)
+                {
+                    throw new IOException("Source replacement failed. The original source remains preserved at: " + backup, new AggregateException(replaceError, restoreError));
+                }
+                if (Directory.Exists(backup)) throw new IOException("Source replacement failed. The original source remains preserved at: " + backup, replaceError);
+                throw;
+            }
+            return backup;
         }
 
         private static void RewriteDecoded(string decoded, string oldPackage, string newPackage, bool renameJavaPackages, Action<string> log)
@@ -691,7 +654,6 @@ namespace AndroidSideloader
 
         private static void ApplyLabel(string decoded, ApkInspection inspection, QuestRenamerOptions options, string customLabel, Action<string> log)
         {
-            if (!options.ChangeDisplayName && string.IsNullOrWhiteSpace(options.LabelSuffix)) return;
             if (string.IsNullOrWhiteSpace(customLabel) && string.IsNullOrWhiteSpace(options.LabelSuffix)) return;
             string manifestPath = Path.Combine(decoded, "AndroidManifest.xml"); string manifest = File.ReadAllText(manifestPath);
             var label = Regex.Match(manifest, "android:label=\"@string/([^\"]+)\"");
@@ -791,7 +753,7 @@ namespace AndroidSideloader
                 JObject saved = JObject.Parse(File.ReadAllText(metadata));
                 alias = (string)saved["alias"]; password = (string)saved["password"];
                 if (string.IsNullOrWhiteSpace(alias) || string.IsNullOrWhiteSpace(password)) throw new InvalidDataException("The signing identity metadata for " + targetPackage + " is incomplete.");
-                await RunAsync(QuestRenamerSettings.Current.KeytoolPath, new[] { "-list", "-keystore", key, "-storepass", password, "-alias", alias }, folder, log, token).ConfigureAwait(false);
+                await RunAsync(KeytoolPath, new[] { "-list", "-keystore", key, "-storepass", password, "-alias", alias }, folder, log, token).ConfigureAwait(false);
             }
             else
             {
@@ -801,7 +763,7 @@ namespace AndroidSideloader
                 string stagedKey = Path.Combine(stage, "identity.p12"); string stagedMetadata = Path.Combine(stage, "identity.json");
                 try
                 {
-                    await RunAsync(QuestRenamerSettings.Current.KeytoolPath, new[] { "-genkeypair", "-noprompt", "-keystore", stagedKey, "-storetype", "PKCS12", "-storepass", password, "-keypass", password, "-alias", alias, "-keyalg", "RSA", "-keysize", "2048", "-validity", "10000", "-dname", "CN=Rookie Sideloader, OU=Local Build, O=Rookie, L=Local, ST=Local, C=US" }, stage, log, token).ConfigureAwait(false);
+                    await RunAsync(KeytoolPath, new[] { "-genkeypair", "-noprompt", "-keystore", stagedKey, "-storetype", "PKCS12", "-storepass", password, "-keypass", password, "-alias", alias, "-keyalg", "RSA", "-keysize", "2048", "-validity", "10000", "-dname", "CN=Rookie Sideloader, OU=Local Build, O=Rookie, L=Local, ST=Local, C=US" }, stage, log, token).ConfigureAwait(false);
                     File.WriteAllText(stagedMetadata, JsonConvert.SerializeObject(new { alias, password, original_package = sourcePackage, target_package = targetPackage }, Formatting.Indented));
                     token.ThrowIfCancellationRequested();
                     File.Move(stagedKey, key);
@@ -1089,7 +1051,6 @@ namespace AndroidSideloader
             await CopyGameDataAsync(result, log, token, reportProgress).ConfigureAwait(false);
             log("Per-app signing identity is saved and verified on the connected Quest.");
             reportProgress?.Invoke(100, "Install verified");
-            if (QuestRenamerSettings.Current.DeleteSourceAfterInstall && !skipAutomaticRename) { try { Directory.Delete(result.OutputFolder, true); } catch (Exception ex) { log("Could not remove output after verified install: " + ex.Message); } }
         }
 
         public static async Task RetryDataTransfersAsync(RenamerResult result, Action<string> log, CancellationToken token, Action<int, string> reportProgress = null)

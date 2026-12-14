@@ -17,3 +17,8 @@
 08:37:36.875 AM (UTC): [WARNING] [MainForm.GetPublicMirrorArgs] WARNING: API_KEY not embedded at build time. Public mirror will not work.
 08:38:07.443 AM (UTC): [WARNING] [MainForm.GetPublicMirrorArgs] WARNING: API_KEY not embedded at build time. Public mirror will not work.
 08:38:29.541 AM (UTC): [WARNING] [MainForm.GetPublicMirrorArgs] WARNING: API_KEY not embedded at build time. Public mirror will not work.
+08:52:55.365 AM (UTC): [WARNING] [MainForm.GetPublicMirrorArgs] WARNING: API_KEY not embedded at build time. Public mirror will not work.
+08:53:52.046 AM (UTC): [WARNING] [MainForm.GetPublicMirrorArgs] WARNING: API_KEY not embedded at build time. Public mirror will not work.
+08:57:17.705 AM (UTC): [WARNING] [MainForm.GetPublicMirrorArgs] WARNING: API_KEY not embedded at build time. Public mirror will not work.
+08:59:16.895 AM (UTC): [WARNING] [MainForm.GetPublicMirrorArgs] WARNING: API_KEY not embedded at build time. Public mirror will not work.
+09:00:35.760 AM (UTC): [WARNING] [MainForm.GetPublicMirrorArgs] WARNING: API_KEY not embedded at build time. Public mirror will not work.

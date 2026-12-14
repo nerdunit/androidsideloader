@@ -15,7 +15,6 @@ namespace AndroidSideloader
         private readonly Button cancelAll = new Button();
         private readonly TextBox source = new TextBox();
         private readonly TextBox target = new TextBox();
-        private readonly TextBox output = new TextBox();
         private readonly TextBox appName = new TextBox();
         private readonly RichTextBox log = new RichTextBox();
         private readonly ProgressBar progress = new ProgressBar();
@@ -29,20 +28,12 @@ namespace AndroidSideloader
 
         private readonly TextBox tag = new TextBox();
         private readonly TextBox outputFolder = new TextBox();
-        private readonly TextBox javaPath = new TextBox();
-        private readonly TextBox apktoolPath = new TextBox();
-        private readonly TextBox signerPath = new TextBox();
-        private readonly TextBox keytoolPath = new TextBox();
         private readonly TextBox suffix = new TextBox();
         private readonly CheckBox copyObbs = new CheckBox();
         private readonly CheckBox verify = new CheckBox();
-        private readonly CheckBox displayName = new CheckBox();
         private readonly CheckBox javaRename = new CheckBox();
-        private readonly CheckBox replaceSource = new CheckBox();
-        private readonly CheckBox deleteAfterInstall = new CheckBox();
         private readonly CheckBox olderFirmwarePatch = new CheckBox();
         private readonly CheckBox automaticPreflight = new CheckBox();
-        private readonly CheckBox keyBackupReminder = new CheckBox();
 
         public QuestApkRenamerForm()
         {
@@ -84,7 +75,6 @@ namespace AndroidSideloader
             var table = CreateTable(page); table.ColumnStyles[0].Width = 105;
             AddRow(table, "APK / folder", source, RowButtons(("Browse APK", () => BrowseSource(false)), ("Browse folder", () => BrowseSource(true))));
             AddRow(table, "New package ID", target, RowButtons(("Suggest", Suggest), ("Inspect", async () => await InspectCurrent())));
-            AddRow(table, "Output folder", output, RowButtons(("Browse", BrowseOutput)));
             AddRow(table, "Application label", appName);
             var action = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill };
             var buildButton = Button("Build renamed copy", 170); buildButton.Click += async (s, e) => await BuildOne(); action.Controls.Add(buildButton);
@@ -145,21 +135,15 @@ namespace AndroidSideloader
         {
             var page = Page("Settings"); var table = CreateTable(page); table.ColumnStyles[0].Width = 210;
             AddRow(table, "Suggested package tag", tag); AddRow(table, "Default output directory", PathField(outputFolder));
-            AddRow(table, "Java executable", PathField(javaPath)); AddRow(table, "Apktool JAR", PathField(apktoolPath));
-            AddRow(table, "APK signer JAR", PathField(signerPath)); AddRow(table, "Java keytool", PathField(keytoolPath));
+            AddRow(table, "Bundled tools", new Label { AutoSize = true, MaximumSize = new Size(720, 0), Text = "Pinned APK processing tools are included with Rookie and verified automatically before use." });
             AddRow(table, "Display name suffix", suffix);
             olderFirmwarePatch.Text = "Replace legacy ARM64 Oculus loader with pinned Event Horizon loader (default off)"; AddRow(table, "Older firmware", olderFirmwarePatch);
             automaticPreflight.Text = "Check APK archive, manifest, and package IDs before building (default on)"; AddRow(table, "Preflight", automaticPreflight);
             copyObbs.Text = "Detect, rename and copy associated OBB files (default on)"; AddRow(table, "OBB handling", copyObbs);
             verify.Text = "Verify signed APK before publishing (default on)"; AddRow(table, "Verification", verify);
-            displayName.Text = "Change launcher display label"; AddRow(table, "Application label", displayName);
             javaRename.Text = "Also rename Java class packages (unsafe; blocked when JNI libraries exist)"; AddRow(table, "Java namespace", javaRename);
-            replaceSource.Text = "Replace source folder after verified build (requires confirmation)"; AddRow(table, "Source replacement", replaceSource);
-            deleteAfterInstall.Text = "Delete built output after verified installation"; AddRow(table, "Post-install cleanup", deleteAfterInstall);
-            keyBackupReminder.Text = "Remind me once to export a signing identity after the first successful build (default on)"; AddRow(table, "Signing key backup", keyBackupReminder);
             var controls = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill };
             var save = Button("Save settings", 130); save.Click += (s, e) => SaveOptions(); controls.Controls.Add(save);
-            var repair = Button("Repair / download tools", 190); repair.Click += async (s, e) => await RepairTools(); controls.Controls.Add(repair);
             var replay = Button("Replay quick start", 150); replay.Click += (s, e) => ShowQuickStart(); controls.Controls.Add(replay);
             AddRow(table, "Tools", controls);
             AddRow(table, "Security", new Label { AutoSize = true, MaximumSize = new Size(720, 0), Text = "Use only APKs you own or are authorized to modify. This tool does not bypass entitlements, DRM, licensing, or platform security. Build staging and saved identities remain under your Windows profile." });
@@ -188,20 +172,20 @@ namespace AndroidSideloader
 
         private void LoadOptions()
         {
-            var o = QuestRenamerSettings.Current; tag.Text = o.DefaultTag; outputFolder.Text = o.OutputDirectory; javaPath.Text = o.JavaPath; apktoolPath.Text = o.ApktoolPath; signerPath.Text = o.SignerPath; keytoolPath.Text = o.KeytoolPath; suffix.Text = o.LabelSuffix;
-            copyObbs.Checked = o.CopyObbs; verify.Checked = o.VerifyBuild; displayName.Checked = o.ChangeDisplayName; javaRename.Checked = o.RenameJavaPackages; replaceSource.Checked = o.ReplaceSource; deleteAfterInstall.Checked = o.DeleteSourceAfterInstall;
-            olderFirmwarePatch.Checked = o.OlderFirmwarePatch; automaticPreflight.Checked = o.AutomaticPreflight; keyBackupReminder.Checked = o.KeyBackupReminder;
+            var o = QuestRenamerSettings.Current; tag.Text = o.DefaultTag; outputFolder.Text = o.OutputDirectory; suffix.Text = o.LabelSuffix;
+            copyObbs.Checked = o.CopyObbs; verify.Checked = o.VerifyBuild; javaRename.Checked = o.RenameJavaPackages;
+            olderFirmwarePatch.Checked = o.OlderFirmwarePatch; automaticPreflight.Checked = o.AutomaticPreflight;
         }
 
         private void SaveOptions()
         {
             if (!RegexTagValid(tag.Text)) { MessageBox.Show(this, "The suggested package tag must start with a letter and use 1–16 letters, numbers, or underscores."); return; }
-            var o = QuestRenamerSettings.Current; o.DefaultTag = tag.Text.Trim(); o.OutputDirectory = outputFolder.Text.Trim(); o.JavaPath = javaPath.Text.Trim(); o.ApktoolPath = apktoolPath.Text.Trim(); o.SignerPath = signerPath.Text.Trim(); o.KeytoolPath = keytoolPath.Text.Trim(); o.LabelSuffix = suffix.Text; o.CopyObbs = copyObbs.Checked; o.VerifyBuild = verify.Checked; o.ChangeDisplayName = displayName.Checked; o.RenameJavaPackages = javaRename.Checked; o.ReplaceSource = replaceSource.Checked; o.DeleteSourceAfterInstall = deleteAfterInstall.Checked; o.OlderFirmwarePatch = olderFirmwarePatch.Checked; o.AutomaticPreflight = automaticPreflight.Checked; o.KeyBackupReminder = keyBackupReminder.Checked; QuestRenamerSettings.Save(); AppendLog("Quest APK Renamer settings saved.");
+            var o = QuestRenamerSettings.Current; o.DefaultTag = tag.Text.Trim(); o.OutputDirectory = outputFolder.Text.Trim(); o.LabelSuffix = suffix.Text; o.CopyObbs = copyObbs.Checked; o.VerifyBuild = verify.Checked; o.RenameJavaPackages = javaRename.Checked; o.OlderFirmwarePatch = olderFirmwarePatch.Checked; o.AutomaticPreflight = automaticPreflight.Checked; QuestRenamerSettings.Save(); AppendLog("Quest APK Renamer settings saved.");
         }
 
         private void ShowQuickStart()
         {
-            MessageBox.Show(this, "1. Choose an APK or game folder and inspect it.\r\n\r\n2. Review the original and suggested package IDs, then build a separate signed copy. Source files are preserved by default.\r\n\r\n3. Connect a Quest in Rookie, install the build, and retry OBB/game-data transfers if needed.\r\n\r\nSigning identities are required for future updates. Export and securely back them up from Signing identities.", "Quest APK Renamer quick start", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, "1. Choose an APK or game folder and inspect it.\r\n\r\n2. Review the original and suggested package IDs, then confirm the signed build. Rookie replaces the selected source folder only after signature verification and keeps the original in a sibling backup.\r\n\r\n3. Connect a Quest in Rookie, install the build, and retry OBB/game-data transfers if needed.\r\n\r\nSigning identities are required for future updates. Export and securely back them up from Signing identities.", "Quest APK Renamer quick start", MessageBoxButtons.OK, MessageBoxIcon.Information);
             QuestRenamerSettings.Current.TutorialSeen = true; QuestRenamerSettings.Save();
         }
 
@@ -212,7 +196,6 @@ namespace AndroidSideloader
             else { using (var d = new OpenFileDialog { Filter = "Android APK (*.apk)|*.apk|All files (*.*)|*.*", InitialDirectory = File.Exists(source.Text) ? Path.GetDirectoryName(source.Text) : Environment.CurrentDirectory }) if (d.ShowDialog(this) == DialogResult.OK) source.Text = d.FileName; }
             QuestRenamerSettings.Current.LastSourceFolder = source.Text; QuestRenamerSettings.Save();
         }
-        private void BrowseOutput() { using (var d = new FolderBrowserDialog { SelectedPath = Directory.Exists(output.Text) ? output.Text : QuestRenamerSettings.Current.OutputDirectory }) if (d.ShowDialog(this) == DialogResult.OK) output.Text = Path.Combine(d.SelectedPath, "Renamed"); }
         private void Suggest()
         {
             try { if (inspected == null) { MessageBox.Show(this, "Inspect the APK first so its original package ID can be read."); return; } target.Text = QuestApkRenamer.SuggestPackageId(inspected.PackageId, QuestRenamerSettings.Current.DefaultTag); }
@@ -248,12 +231,12 @@ namespace AndroidSideloader
             box.AppendText("Manifest preview: package=\"" + inspected.PackageId + "\" → package=\"" + proposed + "\"\r\nJava class and JNI namespace references remain unchanged. Provider authorities and app identity references are rewritten.\r\nNative ABIs: " + (inspected.NativeAbis.Count == 0 ? "none" : string.Join(", ", inspected.NativeAbis)) + "\r\nPermissions (" + inspected.Permissions.Count + "): " + string.Join(", ", inspected.Permissions) + "\r\nComponents (" + inspected.Components.Count + "): " + string.Join(", ", inspected.Components) + "\r\nAssociated OBB files: " + inspected.Obbs.Count);
         }
 
-        private async Task<RenamerResult> BuildSource(string path, string targetPackage, string outputRoot)
+        private async Task<RenamerResult> BuildSource(string path, string targetPackage, string outputRoot, bool forceSignatureVerification = false)
         {
             cancellation = new CancellationTokenSource(); SetBusy(true, "Building renamed APK");
             try
             {
-                return await Task.Run(() => QuestApkRenamer.BuildAsync(path, targetPackage, outputRoot, appName.Text.Trim(), AppendLog, value => ReportProgress(value, "Building renamed APK"), cancellation.Token));
+                return await Task.Run(() => QuestApkRenamer.BuildAsync(path, targetPackage, outputRoot, appName.Text.Trim(), AppendLog, value => ReportProgress(value, "Building renamed APK"), cancellation.Token, forceSignatureVerification));
             }
             finally { SetBusy(false, "Ready"); }
         }
@@ -266,39 +249,22 @@ namespace AndroidSideloader
                 if (inspected == null) await InspectCurrent();
                 if (inspected == null) return;
                 if (!QuestApkRenamer.ValidPackageId(target.Text)) throw new InvalidDataException("Enter a valid target package ID.");
-                string destination = string.IsNullOrWhiteSpace(output.Text) ? Path.Combine(QuestRenamerSettings.Current.OutputDirectory, target.Text.Trim()) : output.Text.Trim();
+                if (MessageBox.Show(this, "Replace the selected source game folder after a successful verified build? The original will first be moved to a sibling recovery folder.", "Confirm source replacement", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+                string sourceRoot = Directory.Exists(source.Text) ? Path.GetFullPath(source.Text) : Path.GetDirectoryName(Path.GetFullPath(source.Text));
+                string stagedFolder = sourceRoot + ".renamed-staging-" + Guid.NewGuid().ToString("N");
+                QuestApkRenamer.ValidateSourceReplacementPaths(sourceRoot, stagedFolder);
                 RenamerResult result;
-                if (QuestRenamerSettings.Current.ReplaceSource)
+                try
                 {
-                    if (MessageBox.Show(this, "Replace the selected source game folder after a successful verified build? The original will first be moved to a sibling recovery folder.", "Confirm source replacement", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
-                    string sourceRoot = Directory.Exists(source.Text) ? Path.GetFullPath(source.Text) : Path.GetDirectoryName(Path.GetFullPath(source.Text));
-                    if (string.IsNullOrWhiteSpace(sourceRoot) || sourceRoot.TrimEnd(Path.DirectorySeparatorChar) == Path.GetPathRoot(sourceRoot).TrimEnd(Path.DirectorySeparatorChar) || sourceRoot.Equals(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The selected source folder is too broad to replace safely.");
-                    string stagedFolder = sourceRoot + ".renamed-staging-" + Guid.NewGuid().ToString("N");
-                    result = await BuildSource(source.Text, target.Text.Trim(), stagedFolder);
-                    string backup = sourceRoot + " - Original Backup " + DateTime.Now.ToString("yyyyMMdd-HHmmss");
-                    try
-                    {
-                        Directory.Move(sourceRoot, backup);
-                        try { Directory.Move(stagedFolder, sourceRoot); }
-                        catch { if (!Directory.Exists(sourceRoot) && Directory.Exists(backup)) Directory.Move(backup, sourceRoot); throw; }
-                    }
-                    catch { try { if (Directory.Exists(stagedFolder)) Directory.Delete(stagedFolder, true); } catch { } throw; }
+                    result = await BuildSource(source.Text, target.Text.Trim(), stagedFolder, true);
+                    string backup = QuestApkRenamer.ReplaceSourceFolderAfterVerifiedBuild(sourceRoot, stagedFolder, result);
                     result.OutputFolder = sourceRoot; result.ApkPath = Path.Combine(sourceRoot, Path.GetFileName(result.ApkPath));
                     result.Obbs = result.Obbs.Select(p => Path.Combine(sourceRoot, "obb", target.Text.Trim(), Path.GetFileName(p))).ToList();
                     result.ExtraFiles = result.ExtraFiles.Select(p => Path.Combine(sourceRoot, target.Text.Trim(), p.Substring(Path.Combine(stagedFolder, target.Text.Trim()).Length).TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))).ToList();
                     AppendLog("Verified source replacement. Original source retained at: " + backup);
                 }
-                else result = await BuildSource(source.Text, target.Text.Trim(), destination);
-                built[result.PackageId] = result; output.Text = result.OutputFolder; AppendLog("Build verified and saved: " + result.ApkPath); status.Text = "Build complete";
-                if (QuestRenamerSettings.Current.KeyBackupReminder && !QuestRenamerSettings.Current.BackupReminderShown)
-                {
-                    QuestRenamerSettings.Current.BackupReminderShown = true; QuestRenamerSettings.Save();
-                    if (MessageBox.Show(this, "This package's signing identity is required for future updates. Export a backup now and store it somewhere secure?", "Back up signing identity", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
-                    {
-                        using (var dialog = new SaveFileDialog { Filter = "Quest app identity (*.qarlib)|*.qarlib", FileName = result.PackageId + ".qarlib" })
-                            if (dialog.ShowDialog(this) == DialogResult.OK) QuestApkRenamer.ExportIdentity(result.PackageId, dialog.FileName);
-                    }
-                }
+                catch { try { if (Directory.Exists(stagedFolder)) Directory.Delete(stagedFolder, true); } catch { } throw; }
+                built[result.PackageId] = result; AppendLog("Build verified and saved: " + result.ApkPath); status.Text = "Build complete";
             }
             catch (Exception ex) { AppendLog("Build failed: " + ex.Message); ShowError("Build failed", ex); }
         }
@@ -431,15 +397,6 @@ namespace AndroidSideloader
         {
             string selected = library.SelectedItem == null ? target.Text.Trim() : library.SelectedItem.ToString().Split(' ')[0];
             if (!QuestApkRenamer.ValidPackageId(selected)) { MessageBox.Show(this, "Select an installed app or enter a valid target package ID."); return null; } return selected;
-        }
-
-        private async Task RepairTools()
-        {
-            if (operationBusy) return;
-            cancellation = new CancellationTokenSource(); SetBusy(true, "Downloading and verifying tools");
-            try { await Task.Run(() => QuestApkRenamer.RepairToolsAsync(AppendLog, cancellation.Token)); LoadOptions(); AppendLog("APK tools are ready."); }
-            catch (Exception ex) { ShowError("Tool setup failed", ex); }
-            finally { SetBusy(false, "Ready"); }
         }
 
         private void SetBusy(bool busy, string message) { operationBusy = busy; status.Text = message; UseWaitCursor = busy; tabs.Enabled = !busy; cancelAll.Enabled = busy; }

@@ -359,6 +359,9 @@
     <None Include="Resources\SearchGlass.PNG" />
   </ItemGroup>
   <ItemGroup>
+    <None Include="packaging\bundle-quest-apk-renamer.ps1" />
+  </ItemGroup>
+  <ItemGroup>
     <BootstrapperPackage Include=".NETFramework,Version=v4.5.2">
       <Visible>False</Visible>
       <ProductName>Microsoft .NET Framework 4.5.2 %28x86 and x64%29</ProductName>
@@ -392,4 +395,7 @@
   <Import Project="packages\Microsoft.Web.WebView2.1.0.2478.35\build\Microsoft.Web.WebView2.targets" Condition="Exists('packages\Microsoft.Web.WebView2.1.0.2478.35\build\Microsoft.Web.WebView2.targets')" />
   <Import Project="packages\Fody.6.8.1\build\Fody.targets" Condition="Exists('packages\Fody.6.8.1\build\Fody.targets')" />
   <Import Project="packages\Costura.Fody.5.7.0\build\Costura.Fody.targets" Condition="Exists('packages\Costura.Fody.5.7.0\build\Costura.Fody.targets')" />
+  <Target Name="BundleQuestApkRenamerTools" AfterTargets="Build" Condition="'$(DesignTimeBuild)' != 'true'">
+    <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\packaging\bundle-quest-apk-renamer.ps1&quot; -OutputDirectory &quot;$(TargetDir)QuestApkRenamer\tools&quot; -IntermediateDirectory &quot;$(IntermediateOutputPath)QuestApkRenamerTools&quot; -NoticesFile &quot;$(MSBuildProjectDirectory)\QuestApkRenamer.NOTICES.txt&quot;" />
+  </Target>
 </Project>

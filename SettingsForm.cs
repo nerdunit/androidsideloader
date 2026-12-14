@@ -211,7 +211,7 @@ namespace AndroidSideloader
             AddQuestOptionToggle("AutomaticPreflight", "Check APK, manifest, and package IDs before build", QuestRenamerSettings.Current.AutomaticPreflight, ref y);
             AddQuestOptionToggle("RenameJavaPackages", "Rename Java packages (unsafe; blocked with JNI libraries)", QuestRenamerSettings.Current.RenameJavaPackages, ref y);
             y += 4;
-            AddQuestOptionHeading("Defaults and tool paths", ref y);
+            AddQuestOptionHeading("Defaults", ref y);
             AddQuestOptionText("Default package tag", "DefaultTag", ref y);
             AddQuestOptionText("Output directory", "OutputDirectory", ref y);
             AddQuestOptionText("Display name suffix", "LabelSuffix", ref y);
@@ -281,7 +281,7 @@ namespace AndroidSideloader
 
         private void ShowQuestQuickStart()
         {
-            MessageBox.Show(this, "Choose an APK or game folder and inspect it. Review the package ID, then build a separate signed copy. Source files are preserved by default. Connect a Quest in Rookie to install the build. Export and securely back up each signing identity to allow future updates.", "Quest APK Renamer quick start", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, "Choose an APK or game folder and inspect it. Review the package ID, then build and verify the signed APK. After confirmation, Rookie replaces the source folder and keeps the original in a sibling backup. Connect a Quest in Rookie to install the build. Export and securely back up each signing identity to allow future updates.", "Quest APK Renamer quick start", MessageBoxButtons.OK, MessageBoxIcon.Information);
             QuestRenamerSettings.Current.TutorialSeen = true;
             QuestRenamerSettings.Save();
         }
