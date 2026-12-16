@@ -56,3 +56,7 @@ We welcome contributions from the community. Please fork the repository, branch 
 ## License
 
 Rookie Sideloader is distributed under the **GNU General Public License v3.0** — any derivative work must also be made available as open source. See the [LICENSE](LICENSE) file for full details.
+
+## Credits
+
+The Quest APK Renamer integration adapts package ID validation, package-reference classification, Android manifest component handling, and expansion-file naming algorithms from [Quest APK Renamer](https://github.com/NotYetFound/Quest-APK-Renamer) by NotYetFound, licensed under the MIT License. The optional older-firmware patch uses a pinned, SHA-256-verified Oculus platform loader from [Event Horizon](https://github.com/veygax/eventhorizon) by Evan Lambert, also MIT licensed. Attribution and license texts are included in [QuestApkRenamer.NOTICES.txt](QuestApkRenamer.NOTICES.txt).
