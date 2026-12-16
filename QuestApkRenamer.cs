@@ -175,6 +175,7 @@ namespace AndroidSideloader
         public string Label;
         public string Version;
         public string Manifest;
+        public string LauncherIconPath;
         public string Signing;
         public List<string> Obbs = new List<string>();
         public List<string> Warnings = new List<string>();
@@ -199,6 +200,10 @@ namespace AndroidSideloader
         public string TargetPackageId { get; set; }
         public string OutputFolder { get; set; }
         public string OutputApkSha256 { get; set; }
+        // ArtworkSha256 is retained for existing automatic-install records that cached only android:icon.
+        public string ArtworkSha256 { get; set; }
+        public string IconArtworkSha256 { get; set; }
+        public string LandscapeArtworkSha256 { get; set; }
     }
 
     internal static class QuestApkRenamer
@@ -299,8 +304,19 @@ namespace AndroidSideloader
                 string manifest = File.ReadAllText(Path.Combine(decoded, "AndroidManifest.xml"));
                 var match = Regex.Match(manifest, "<manifest\\b[^>]*\\bpackage=\"([^\"]+)\"", RegexOptions.IgnoreCase);
                 if (!match.Success || !ValidPackageId(match.Groups[1].Value)) throw new InvalidDataException("Apktool did not find a valid package ID in AndroidManifest.xml.");
+                string launcherIconPath = null;
+                try
+                {
+                    launcherIconPath = QuestApkLauncherIconCache.ExtractAndCache(decoded, manifest, match.Groups[1].Value, apk);
+                    if (launcherIconPath == null) log("No resolvable launcher icon was found; the gallery will use its neutral placeholder.");
+                }
+                catch (Exception iconError)
+                {
+                    QuestApkLauncherIconCache.Invalidate(match.Groups[1].Value);
+                    log("Could not extract launcher icon: " + iconError.Message);
+                }
                 string label = Regex.Match(manifest, "<application\\b[^>]*\\bandroid:label=\"([^\"]+)\"", RegexOptions.IgnoreCase).Groups[1].Value;
-                var result = new ApkInspection { ApkPath = apk, PackageId = match.Groups[1].Value, Label = label, Manifest = manifest, Version = Regex.Match(manifest, "android:versionName=\"([^\"]*)\"").Groups[1].Value };
+                var result = new ApkInspection { ApkPath = apk, PackageId = match.Groups[1].Value, Label = label, Manifest = manifest, LauncherIconPath = launcherIconPath, Version = Regex.Match(manifest, "android:versionName=\"([^\"]*)\"").Groups[1].Value };
                 result.Permissions.AddRange(Regex.Matches(manifest, "<uses-permission(?:-sdk-\\d+)?\\b[^>]*android:name=\"([^\"]+)\"", RegexOptions.IgnoreCase).Cast<Match>().Select(m => m.Groups[1].Value).Distinct(StringComparer.Ordinal));
                 result.Components.AddRange(Regex.Matches(manifest, "<(activity|activity-alias|service|receiver|provider)\\b[^>]*android:name=\"([^\"]+)\"", RegexOptions.IgnoreCase).Cast<Match>().Select(m => m.Groups[1].Value + ": " + m.Groups[2].Value));
                 string nativeRoot = Path.Combine(decoded, "lib");
@@ -399,6 +415,7 @@ namespace AndroidSideloader
         {
             if (!ValidPackageId(targetPackage)) throw new InvalidDataException("Enter a valid Android package ID.");
             var inspection = await InspectAsync(source, log, token).ConfigureAwait(false);
+            QuestApkMetaArtworkAssets metaArtwork = await QuestApkMetaArtwork.GetAsync(inspection.PackageId, log, token).ConfigureAwait(false);
             if (QuestRenamerSettings.Current.AutomaticPreflight)
             {
                 using (var apk = new ZipArchive(File.OpenRead(inspection.ApkPath), ZipArchiveMode.Read))
@@ -426,6 +443,7 @@ namespace AndroidSideloader
                 await RunAsync(JavaPath, new[] { "-jar", ApktoolPath, "d", "-f", inspection.ApkPath, "-o", decoded }, work, log, token).ConfigureAwait(false);
                 progress(26);
                 RewriteDecoded(decoded, inspection.PackageId, targetPackage, QuestRenamerSettings.Current.RenameJavaPackages, log);
+                if (metaArtwork != null) QuestApkMetaArtwork.Embed(decoded, metaArtwork, log);
                 ApplyLabel(decoded, inspection, QuestRenamerSettings.Current, appLabel, log);
                 if (QuestRenamerSettings.Current.OlderFirmwarePatch && QuestApkRenamerRules.HasLegacyOculusLoader(inspection.ApkPath))
                 {
@@ -482,7 +500,20 @@ namespace AndroidSideloader
                         Directory.CreateDirectory(Path.GetDirectoryName(destination)); CopyAndHash(file, destination, token); extraFiles.Add(destination);
                     }
                 }
-                File.WriteAllText(Path.Combine(stage, "build-report.json"), JsonConvert.SerializeObject(new { source = inspection.ApkPath, originalPackage = inspection.PackageId, packageId = targetPackage, apkSha256 = HashFile(finalApk), signatureVerified, builtUtc = DateTime.UtcNow }, Formatting.Indented));
+                File.WriteAllText(Path.Combine(stage, "build-report.json"), JsonConvert.SerializeObject(new
+                {
+                    source = inspection.ApkPath,
+                    originalPackage = inspection.PackageId,
+                    packageId = targetPackage,
+                    apkSha256 = HashFile(finalApk),
+                    signatureVerified,
+                    metaArtwork = metaArtwork == null ? null : new
+                    {
+                        icon = metaArtwork.Icon == null ? null : new { source = metaArtwork.Icon.SourceUri, sha256 = metaArtwork.Icon.Sha256 },
+                        landscape = metaArtwork.Landscape == null ? null : new { source = metaArtwork.Landscape.SourceUri, sha256 = metaArtwork.Landscape.Sha256 }
+                    },
+                    builtUtc = DateTime.UtcNow
+                }, Formatting.Indented));
                 progress(95);
                 token.ThrowIfCancellationRequested();
                 if (Directory.Exists(output)) Directory.Delete(output, true);
@@ -961,11 +992,17 @@ namespace AndroidSideloader
                 }
 
                 token.ThrowIfCancellationRequested();
+                QuestApkMetaArtworkAssets currentArtwork = null;
+                if (!inputIsPreviouslyRenamed && record != null && !string.IsNullOrWhiteSpace(record.OriginalPackageId))
+                    currentArtwork = await QuestApkMetaArtwork.GetAsync(record.OriginalPackageId, message => status?.Invoke(message), token).ConfigureAwait(false);
+                string currentIconArtworkHash = currentArtwork?.Icon?.Sha256 ?? "";
+                string currentLandscapeArtworkHash = currentArtwork?.Landscape?.Sha256 ?? "";
                 RenamerResult result = prebuiltResult;
                 if (result == null && !string.IsNullOrWhiteSpace(record.OutputApkSha256) && Directory.Exists(record.OutputFolder))
                 {
                     string cachedApk = Path.Combine(record.OutputFolder, record.TargetPackageId + ".apk");
-                    if (File.Exists(cachedApk) && (await Task.Run(() => HashFile(cachedApk), token).ConfigureAwait(false)).Equals(record.OutputApkSha256, StringComparison.OrdinalIgnoreCase))
+                    if (AutomaticArtworkCacheMatches(record, currentIconArtworkHash, currentLandscapeArtworkHash) &&
+                        File.Exists(cachedApk) && (await Task.Run(() => HashFile(cachedApk), token).ConfigureAwait(false)).Equals(record.OutputApkSha256, StringComparison.OrdinalIgnoreCase))
                     {
                         result = LoadAutomaticBuildResult(record, cachedApk);
                         if (inputIsPreviouslyRenamed)
@@ -988,6 +1025,9 @@ namespace AndroidSideloader
                     result = await BuildAsync(apk, record.TargetPackageId, record.OutputFolder, "", message => status?.Invoke(message),
                         value => progress?.Invoke(Math.Min(70, value * 7 / 10f), null), token, true).ConfigureAwait(false);
                     record.OutputApkSha256 = await Task.Run(() => HashFile(result.ApkPath), token).ConfigureAwait(false);
+                    record.ArtworkSha256 = currentIconArtworkHash;
+                    record.IconArtworkSha256 = currentIconArtworkHash;
+                    record.LandscapeArtworkSha256 = currentLandscapeArtworkHash;
                     SaveAutomaticRecords(records);
                 }
 
@@ -1016,6 +1056,14 @@ namespace AndroidSideloader
                     throw new InvalidDataException("Automatic rename history contains an invalid APK checksum.");
             }
             return records;
+        }
+
+        private static bool AutomaticArtworkCacheMatches(AutomaticRenameRecord record, string iconSha256, string landscapeSha256)
+        {
+            string recordedIcon = record?.IconArtworkSha256 ?? record?.ArtworkSha256 ?? "";
+            string recordedLandscape = record?.LandscapeArtworkSha256 ?? "";
+            return string.Equals(recordedIcon, iconSha256 ?? "", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(recordedLandscape, landscapeSha256 ?? "", StringComparison.OrdinalIgnoreCase);
         }
 
         private static void SaveAutomaticRecords(List<AutomaticRenameRecord> records)

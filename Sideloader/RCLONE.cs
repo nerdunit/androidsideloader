@@ -14,6 +14,7 @@ namespace AndroidSideloader
 {
     internal class SideloaderRCLONE
     {
+        private static readonly System.Threading.SemaphoreSlim LauncherIconInspectionLock = new System.Threading.SemaphoreSlim(1, 1);
         public static List<string> RemotesList = new List<string>();
 
         public static string RcloneGamesFolder = "Quest Games";
@@ -362,6 +363,8 @@ namespace AndroidSideloader
                     packageName = Path.GetFileNameWithoutExtension(info.ApkFile);
             }
 
+            EnsureLauncherIconCached(info.ApkFile, packageName);
+
             string releaseName = info.FolderName;
             string gameName = CleanFolderNameToGameName(info.FolderName);
 
@@ -422,6 +425,28 @@ namespace AndroidSideloader
                 Entry = entry,
                 CacheEntry = cacheEntry
             };
+        }
+
+        private static void EnsureLauncherIconCached(string apkPath, string packageName)
+        {
+            try
+            {
+                if (QuestApkLauncherIconCache.IsCurrent(packageName, apkPath)) return;
+                LauncherIconInspectionLock.Wait();
+                try
+                {
+                    if (QuestApkLauncherIconCache.IsCurrent(packageName, apkPath)) return;
+                    var inspection = QuestApkRenamer.InspectAsync(apkPath, message => Logger.Log(message), System.Threading.CancellationToken.None).GetAwaiter().GetResult();
+                    if (!string.Equals(inspection.PackageId, packageName, StringComparison.Ordinal))
+                        Logger.Log("APK launcher icon package did not match the scanned package: " + apkPath, LogLevel.WARNING);
+                }
+                finally { LauncherIconInspectionLock.Release(); }
+            }
+            catch (Exception ex)
+            {
+                QuestApkLauncherIconCache.Invalidate(packageName);
+                Logger.Log("Could not inspect APK launcher icon for " + apkPath + ": " + ex.Message, LogLevel.WARNING);
+            }
         }
 
         // Main scan method
@@ -531,11 +556,13 @@ namespace AndroidSideloader
                 if (fingerprint != null &&
                     cached != null &&
                     cached.Fingerprint == fingerprint &&
+                    QuestApkLauncherIconCache.IsCurrent(cached.PackageName, apkFile) &&
                     !string.IsNullOrEmpty(cached.PackageName))
                 {
                     // Skip if this package is already in the online games list
                     if (existingPackages.Contains(cached.PackageName))
                     {
+                        EnsureLauncherIconCached(apkFile, cached.PackageName);
                         skippedFolders++;
                         continue;
                     }

@@ -188,6 +188,8 @@
     <Compile Include="QuestApkRenamer.cs" />
     <Compile Include="QuestApkRenamerBootstrapper.cs" />
     <Compile Include="QuestApkRenamerLongPathIO.cs" />
+    <Compile Include="QuestApkLauncherIconCache.cs" />
+    <Compile Include="QuestApkMetaArtwork.cs" />
     <Compile Include="QuestApkRenamerForm.cs" />
     <Compile Include="AdbCommandForm.cs">
       <SubType>Form</SubType>
