@@ -9,6 +9,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -17,6 +18,7 @@ namespace AndroidSideloader
     internal class ADB
     {
         private static readonly SettingsManager settings = SettingsManager.Instance;
+        private static CancellationTokenSource _automaticRenameCancellation;
         public static string adbFolderPath = Path.Combine(Environment.CurrentDirectory, "platform-tools");
         public static string adbFilePath = Path.Combine(adbFolderPath, "adb.exe");
         public static string DeviceID = "";
@@ -728,13 +730,83 @@ namespace AndroidSideloader
             }
         }
 
-        // Copies and installs an APK with real-time progress reporting using AdvancedSharpAdbClient
-        public static async Task<ProcessOutput> SideloadWithProgressAsync(
+        // Routes automatic renaming through the existing PackageManager installation path.
+        public static Task<ProcessOutput> SideloadWithProgressAsync(
             string path,
             Action<float, TimeSpan?> progressCallback = null,
             Action<string> statusCallback = null,
             string packagename = "",
-            string gameName = "")
+            string gameName = "",
+            CancellationToken cancellationToken = default(CancellationToken),
+            bool skipAutomaticRename = false,
+            string[] installArguments = null,
+            bool? automaticPackageRenamingAtStart = null)
+        {
+            bool featureEnabled = (automaticPackageRenamingAtStart ?? QuestRenamerSettings.Current.Enabled) && !skipAutomaticRename;
+            bool automaticRenameEnabled = automaticPackageRenamingAtStart ?? QuestRenamerSettings.Current.AutoRenameBeforeInstall;
+            return QuestApkRenamerRules.RouteInstallationAsync(
+                featureEnabled,
+                automaticRenameEnabled,
+                token => InstallAutomaticallyAsync(path, progressCallback, statusCallback, gameName, token, installArguments),
+                token => SideloadCoreAsync(path, progressCallback, statusCallback, packagename, gameName, token, installArguments),
+                cancellationToken);
+        }
+
+        internal static bool AutomaticPackageRenamingEnabled =>
+            QuestRenamerSettings.Current.Enabled && QuestRenamerSettings.Current.AutoRenameBeforeInstall;
+
+        private static async Task<ProcessOutput> InstallAutomaticallyAsync(
+            string path,
+            Action<float, TimeSpan?> progressCallback,
+            Action<string> statusCallback,
+            string gameName,
+            CancellationToken token,
+            string[] installArguments)
+        {
+            using (var linked = CancellationTokenSource.CreateLinkedTokenSource(token))
+            {
+                if (Interlocked.CompareExchange(ref _automaticRenameCancellation, linked, null) != null)
+                    return new ProcessOutput("", "Another automatic APK rename is already in progress. The original APK was not installed.");
+                try
+                {
+                    return await QuestApkRenamer.InstallAutomaticallyAsync(path, progressCallback, statusCallback, gameName, linked.Token, installArguments).ConfigureAwait(false);
+                }
+                catch (QuestApkInstallCompletedCancellationException ex)
+                {
+                    statusCallback?.Invoke(ex.Message);
+                    return new ProcessOutput(gameName + ": APK installed and verified; cancellation was requested during the active ADB install, so post-install game-data transfer was cancelled.\n", "");
+                }
+                catch (OperationCanceledException)
+                {
+                    return new ProcessOutput("", "Automatic APK renaming was cancelled. The original APK was not installed.");
+                }
+                catch (Exception ex)
+                {
+                    Logger.Log("Automatic APK rename/install failed: " + ex, LogLevel.ERROR);
+                    statusCallback?.Invoke("Automatic APK processing failed");
+                    return new ProcessOutput("", "Automatic APK processing failed; the original APK was not installed. " + ex.Message);
+                }
+                finally
+                {
+                    Interlocked.CompareExchange(ref _automaticRenameCancellation, null, linked);
+                }
+            }
+        }
+
+        public static void CancelAutomaticPackageRename()
+        {
+            try { Interlocked.CompareExchange(ref _automaticRenameCancellation, null, null)?.Cancel(); } catch { }
+        }
+
+        // Copies and installs an APK with real-time progress reporting using AdvancedSharpAdbClient
+        private static async Task<ProcessOutput> SideloadCoreAsync(
+            string path,
+            Action<float, TimeSpan?> progressCallback = null,
+            Action<string> statusCallback = null,
+            string packagename = "",
+            string gameName = "",
+            CancellationToken cancellationToken = default(CancellationToken),
+            string[] installArguments = null)
         {
             statusCallback?.Invoke("Installing APK...");
             progressCallback?.Invoke(0, null);
@@ -832,21 +904,38 @@ namespace AndroidSideloader
                     }
                 };
 
-                await Task.Run(() =>
+                cancellationToken.ThrowIfCancellationRequested();
+                if (canCheckDevice)
                 {
-                    if (canCheckDevice)
+                    await Task.Run(() =>
                     {
                         beforeRead = TryReadInstalledVersion(packagename, out bool installed, out ulong version);
                         beforeInstalled = installed;
                         beforeVersion = version;
-                    }
-                    packageManager.InstallPackage(path, installProgress);
-                });
+                    });
+                }
+                cancellationToken.ThrowIfCancellationRequested();
+                int cancellationRequestedDuringInstall = 0;
+                using (cancellationToken.Register(() =>
+                {
+                    Interlocked.Exchange(ref cancellationRequestedDuringInstall, 1);
+                    statusCallback?.Invoke("Cancellation requested; the active ADB installation cannot be interrupted safely. Waiting for the installer to finish...");
+                }))
+                {
+                    await Task.Run(() => packageManager.InstallPackage(path, installProgress, installArguments ?? new string[0]));
+                }
 
                 progressCallback?.Invoke(100, null);
                 statusCallback?.Invoke("");
 
-                return new ProcessOutput($"{gameName}: Success\n");
+                string cancellationNote = Volatile.Read(ref cancellationRequestedDuringInstall) != 0
+                    ? " (cancellation was requested during installation; the active install completed safely)"
+                    : "";
+                return new ProcessOutput($"{gameName}: Success{cancellationNote}\n");
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
             }
             catch (Exception ex)
             {
@@ -935,7 +1024,7 @@ namespace AndroidSideloader
                                     progressCallback?.Invoke((float)args.UploadProgress, null);
                                 }
                             };
-                            packageManager.InstallPackage(path, reinstallProgress);
+                            packageManager.InstallPackage(path, reinstallProgress, installArguments ?? new string[0]);
 
                             statusCallback?.Invoke("Restoring save data...");
                             string directoryToDelete = SafePaths.CombineUnder(Environment.CurrentDirectory, packagename);

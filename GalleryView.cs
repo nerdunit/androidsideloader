@@ -1342,6 +1342,25 @@ public class FastGalleryPanel : Control
         return path;
     }
 
+    private static Rectangle GetContainedImageBounds(Size imageSize, Rectangle displayBounds)
+    {
+        if (imageSize.Width <= 0 || imageSize.Height <= 0 || displayBounds.Width <= 0 || displayBounds.Height <= 0)
+            return Rectangle.Empty;
+
+        double fitScale = Math.Min(1.0, Math.Min(
+            (double)displayBounds.Width / imageSize.Width,
+            (double)displayBounds.Height / imageSize.Height));
+        int width = Math.Max(1, (int)Math.Floor(imageSize.Width * fitScale));
+        int height = Math.Max(1, (int)Math.Floor(imageSize.Height * fitScale));
+        width = Math.Min(width, displayBounds.Width);
+        height = Math.Min(height, displayBounds.Height);
+        return new Rectangle(
+            displayBounds.X + (displayBounds.Width - width) / 2,
+            displayBounds.Y + (displayBounds.Height - height) / 2,
+            width,
+            height);
+    }
+
     private void DrawTile(Graphics g, int index, int row, int col, int scrollY)
     {
         var tile = _displayTiles[index];
@@ -1369,12 +1388,8 @@ public class FastGalleryPanel : Control
             if (thumbnail != null)
             {
                 if (isHovered) g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                float imgRatio = (float)thumbnail.Width / thumbnail.Height;
-                float rectRatio = (float)tileRect.Width / tileRect.Height;
-                Rectangle drawRect = imgRatio > rectRatio
-                    ? new Rectangle(x - ((int)(scaledH * imgRatio) - scaledW) / 2, y, (int)(scaledH * imgRatio), scaledH)
-                    : new Rectangle(x, y - ((int)(scaledW / imgRatio) - scaledH) / 2, scaledW, (int)(scaledW / imgRatio));
-                g.DrawImage(thumbnail, drawRect);
+                Rectangle drawRect = GetContainedImageBounds(thumbnail.Size, tileRect);
+                g.DrawImage(thumbnail, drawRect, 0, 0, thumbnail.Width, thumbnail.Height, GraphicsUnit.Pixel);
                 if (isHovered) g.InterpolationMode = InterpolationMode.Bilinear;
             }
             else
@@ -1606,11 +1621,10 @@ public class FastGalleryPanel : Control
     private Image GetCachedImage(string packageName)
     {
         if (string.IsNullOrEmpty(packageName)) return null;
-        if (_imageCache.TryGetValue(packageName, out var cached)) return cached;
-
-        string basePath = SideloaderRCLONE.ThumbnailsFolder;
-        string path = new[] { ".jpg", ".png" }.Select(ext => Path.Combine(basePath, packageName + ext)).FirstOrDefault(File.Exists);
+        string path = QuestApkLauncherIconCache.GetPath(packageName);
         if (path == null) return null;
+        string cacheKey = packageName + "|" + Path.GetFileName(path);
+        if (_imageCache.TryGetValue(cacheKey, out var cached)) return cached;
 
         try
         {
@@ -1621,10 +1635,12 @@ public class FastGalleryPanel : Control
             }
             using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
-                var img = Image.FromStream(stream);
-                _imageCache[packageName] = img;
-                _cacheOrder.Enqueue(packageName);
-                return img;
+                using (var source = Image.FromStream(stream))
+                {
+                    _imageCache[cacheKey] = new Bitmap(source);
+                }
+                _cacheOrder.Enqueue(cacheKey);
+                return _imageCache[cacheKey];
             }
         }
         catch { return null; }

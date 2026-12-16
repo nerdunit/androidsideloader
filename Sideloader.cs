@@ -8,6 +8,7 @@ using System.IO;
 using System.Linq;
 using System.Management;
 using System.Net;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -16,8 +17,21 @@ namespace AndroidSideloader
     internal class Sideloader
     {
         private static readonly SettingsManager settings = SettingsManager.Instance;
+        private static readonly object ActiveInstallScriptsLock = new object();
+        private static readonly HashSet<CancellationTokenSource> ActiveInstallScripts = new HashSet<CancellationTokenSource>();
         public static string TempFolder = Path.Combine(Environment.CurrentDirectory, "temp");
         public static string CrashLogPath = "crashlog.txt";
+
+        public static void CancelActiveInstallScripts()
+        {
+            CancellationTokenSource[] active;
+            lock (ActiveInstallScriptsLock) active = ActiveInstallScripts.ToArray();
+            foreach (CancellationTokenSource cancellation in active)
+            {
+                try { cancellation.Cancel(); }
+                catch (ObjectDisposedException) { }
+            }
+        }
 
         //push user.json to device (required for some devices like oculus quest)
         public static void PushUserJsons()
@@ -116,32 +130,139 @@ namespace AndroidSideloader
                 return new ProcessOutput("", $"{Path.GetFileName(path)} was not run (cancelled).\n");
             }
 
-            ProcessOutput output = new ProcessOutput();
-            foreach (string zip in Directory.GetFiles(currfolder, "*.7z", SearchOption.TopDirectoryOnly))
+            var scriptCancellation = new CancellationTokenSource();
+            bool automaticRenamingAtStart = ADB.AutomaticPackageRenamingEnabled;
+            lock (ActiveInstallScriptsLock) ActiveInstallScripts.Add(scriptCancellation);
+            try
             {
-                Utilities.Zip.ExtractFile(zip, currfolder);
+                return RunParsedInstallCommands(path, currfolder, commands, scriptCancellation.Token, automaticRenamingAtStart);
+            }
+            finally
+            {
+                lock (ActiveInstallScriptsLock) ActiveInstallScripts.Remove(scriptCancellation);
+                scriptCancellation.Dispose();
+            }
+        }
+
+        private static ProcessOutput RunParsedInstallCommands(string path, string folder, List<List<string>> commands, CancellationToken token, bool automaticRenamingAtStart)
+        {
+            ProcessOutput output = new ProcessOutput();
+            foreach (string zip in Directory.GetFiles(folder, "*.7z", SearchOption.TopDirectoryOnly))
+            {
+                if (token.IsCancellationRequested) return new ProcessOutput(output.Output, "Install script was canceled before its ADB commands began.\n");
+                Utilities.Zip.ExtractFile(zip, folder);
             }
             foreach (List<string> args in commands)
             {
+                if (token.IsCancellationRequested)
+                {
+                    output.Error += "Install script canceled between commands; no later command was run.\n";
+                    return output;
+                }
                 string display = "adb " + ProcessArgs.Join(args);
                 Program.form.changeTitle($"Running {display}");
                 _ = Logger.Log($"Running command: {display} from file: {path}");
-                output += string.Equals(args[0], "push", StringComparison.OrdinalIgnoreCase)
-                    ? RunInstallPush(args, currfolder)
-                    : ADB.RunAdbArgs(args, currfolder, timeoutMs: ADB.NoTimeout); // install.txt shell steps may be long
-                if (output.Error.Contains("mkdir"))
+                bool installCommand = string.Equals(args[0], "install", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(args[0], "install-multiple", StringComparison.OrdinalIgnoreCase);
+                if (automaticRenamingAtStart && installCommand)
                 {
-                    output.Error = "";
+                    output += RunAutomaticPackageInstallCommand(args, folder, token, automaticRenamingAtStart);
+                    if (!string.IsNullOrWhiteSpace(output.Error)) return output;
                 }
-
-                if (output.Output.Contains("reserved"))
+                else if (automaticRenamingAtStart && IsIndirectPackageInstallCommand(args))
                 {
-                    output.Output = "";
+                    output += new ProcessOutput("", "Automatic package renaming cannot safely rewrite APKs installed through an install.txt shell package-manager command. No APK was installed by this command; use a supported single-APK adb install command.\n");
+                    return output;
+                }
+                else
+                {
+                    output += string.Equals(args[0], "push", StringComparison.OrdinalIgnoreCase)
+                        ? RunInstallPush(args, folder)
+                        : ADB.RunAdbArgs(args, folder, timeoutMs: ADB.NoTimeout); // install.txt shell steps may be long
+                }
+                if (output.Error.Contains("mkdir")) output.Error = "";
+                if (output.Output.Contains("reserved")) output.Output = "";
+                if (token.IsCancellationRequested)
+                {
+                    output.Error += "Install script cancellation was requested while the current command was active; that command has completed and no later command was run.\n";
+                    return output;
                 }
             }
             output.Output += "Custom install successful!";
             return output;
         }
+
+        internal static ProcessOutput RunAutomaticPackageInstallCommand(IList<string> args, string folder, CancellationToken cancellationToken = default(CancellationToken), bool? automaticPackageRenamingAtStart = null)
+        {
+            if (args == null || args.Count == 0) return new ProcessOutput("", "Automatic package renaming received an empty install command. No APK was installed.\n");
+            if (string.Equals(args[0], "install-multiple", StringComparison.OrdinalIgnoreCase) || string.Equals(args[0], "install-multi-package", StringComparison.OrdinalIgnoreCase))
+                return new ProcessOutput("", "Automatic package renaming cannot safely process split-APK or multi-package install commands. No APK from this command was installed. Use a supported single-APK install command or disable automatic package renaming for this operation.\n");
+
+            var installOptions = new List<string>();
+            var apkPaths = new List<string>();
+            bool afterSeparator = false;
+            for (int i = 1; i < args.Count; i++)
+            {
+                string argument = args[i];
+                if (afterSeparator) { apkPaths.Add(argument); continue; }
+                if (argument == "--") { afterSeparator = true; continue; }
+                if (!argument.StartsWith("-", StringComparison.Ordinal)) { apkPaths.Add(argument); continue; }
+
+                if (InstallArgumentsWithValue.Contains(argument))
+                {
+                    if (i + 1 >= args.Count || args[i + 1].StartsWith("-", StringComparison.Ordinal))
+                        return new ProcessOutput("", "Automatic package renaming could not parse the install command's " + argument + " value. No APK was installed.\n");
+                    installOptions.Add(argument);
+                    installOptions.Add(args[++i]);
+                }
+                else if (InstallArgumentsWithoutValue.Contains(argument)) installOptions.Add(argument);
+                else return new ProcessOutput("", "Automatic package renaming does not support install option " + argument + ". No APK was installed; the command was not passed through to adb.\n");
+            }
+
+            if (apkPaths.Count != 1 || !string.Equals(Path.GetExtension(apkPaths[0]), ".apk", StringComparison.OrdinalIgnoreCase))
+                return new ProcessOutput("", "Automatic package renaming supports exactly one local .apk file per install command. No APK was installed.\n");
+
+            string apkPath;
+            try { apkPath = Path.GetFullPath(Path.IsPathRooted(apkPaths[0]) ? apkPaths[0] : SafePaths.CombineUnder(folder, apkPaths[0])); }
+            catch (Exception ex) { return new ProcessOutput("", "Automatic package renaming refused the install path: " + ex.Message + "\n"); }
+            if (!File.Exists(apkPath)) return new ProcessOutput("", "Automatic package renaming could not find the install APK: " + apkPaths[0] + ". No APK was installed.\n");
+
+            try
+            {
+                return ADB.SideloadWithProgressAsync(apkPath,
+                    statusCallback: message => { if (!string.IsNullOrWhiteSpace(message)) Logger.Log("Install script: " + message); },
+                    gameName: Path.GetFileNameWithoutExtension(apkPath),
+                    cancellationToken: cancellationToken,
+                    installArguments: installOptions.ToArray(),
+                    automaticPackageRenamingAtStart: automaticPackageRenamingAtStart).GetAwaiter().GetResult();
+            }
+            catch (OperationCanceledException)
+            {
+                return new ProcessOutput("", "Automatic APK processing was canceled before installation completed; the original APK was not installed.\n");
+            }
+            catch (Exception ex)
+            {
+                return new ProcessOutput("", "Automatic APK processing failed; no unprocessed APK was installed. " + ex.Message + "\n");
+            }
+        }
+
+        internal static bool IsIndirectPackageInstallCommand(IList<string> args)
+        {
+            return args != null && args.Count > 1 && string.Equals(args[0], "shell", StringComparison.OrdinalIgnoreCase) &&
+                System.Text.RegularExpressions.Regex.IsMatch(string.Join(" ", args.Skip(1)), @"(?:\bpm\s+install(?:-multiple)?\b|\bcmd\s+package\s+install\b)", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+        }
+
+        private static readonly HashSet<string> InstallArgumentsWithoutValue = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "-r", "-t", "-d", "-g", "-l", "--instant", "--full", "--dont-kill", "--fastdeploy", "--no-fastdeploy",
+            "--no-streaming", "--streaming", "--no-incremental", "--incremental", "--force-queryable", "--staged",
+            "--bypass-low-target-sdk-block", "--restrict-permissions"
+        };
+
+        private static readonly HashSet<string> InstallArgumentsWithValue = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "-S", "--abi", "--user", "--install-location", "--staged-ready-timeout"
+        };
 
         // Runs an install.txt "push LOCAL... REMOTE" through the push helpers, so the target folder is
         // created first and folders are copied file by file. Options such as --sync are ignored.

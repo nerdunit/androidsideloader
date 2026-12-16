@@ -134,6 +134,7 @@ namespace AndroidSideloader
             storedIpPath = Path.Combine(Environment.CurrentDirectory, "platform-tools", "StoredIP.txt");
             aaptPath = Path.Combine(Environment.CurrentDirectory, "platform-tools", "aapt.exe");
             InitializeComponent();
+            InitializeQuestApkRenamerEntry();
             this.Opacity = 0;
             InitializeModernPanels(); // Initialize modern rounded panels for notes and queue
             // Center the initial placeholder text in notes panel
@@ -2150,12 +2151,8 @@ namespace AndroidSideloader
                                 }
                                 CurrPCKG = cmdout;
                                 CurrAPK = file2;
-                                System.Windows.Forms.Timer t3 = new System.Windows.Forms.Timer
-                                {
-                                    Interval = 150000 // 150 seconds to fail
-                                };
-                                t3.Tick += timer_Tick4;
-                                t3.Start();
+                                bool automaticRenamingAtStart = ADB.AutomaticPackageRenamingEnabled;
+                                System.Windows.Forms.Timer t3 = CreateInstallTimeoutTimer(file2, cmdout, automaticRenamingAtStart);
 
                                 changeTitle($"Sideloading APK ({filename})");
                                 progressBar.IsIndeterminate = false;
@@ -2192,7 +2189,8 @@ namespace AndroidSideloader
                                         }
                                     }),
                                     cmdout,
-                                    filename);
+                                    filename,
+                                    automaticPackageRenamingAtStart: automaticRenamingAtStart);
 
                                 t3.Stop();
 
@@ -2357,12 +2355,8 @@ namespace AndroidSideloader
                             }
                             CurrPCKG = cmdout;
                             CurrAPK = data;
-                            System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer
-                            {
-                                Interval = 150000 // 150 seconds to fail
-                            };
-                            timer.Tick += timer_Tick4;
-                            timer.Start();
+                            bool automaticRenamingAtStart = ADB.AutomaticPackageRenamingEnabled;
+                            System.Windows.Forms.Timer timer = CreateInstallTimeoutTimer(data, cmdout, automaticRenamingAtStart);
 
                             changeTitle($"Installing {dataname}...");
                             progressBar.IsIndeterminate = false;
@@ -2399,7 +2393,8 @@ namespace AndroidSideloader
                                     }
                                 }),
                                 cmdout,
-                                dataname);
+                                dataname,
+                                automaticPackageRenamingAtStart: automaticRenamingAtStart);
 
                             timer.Stop();
 
@@ -3888,6 +3883,48 @@ namespace AndroidSideloader
             }
         }
 
+        private Button _questApkRenamerButton;
+
+        private void InitializeQuestApkRenamerEntry()
+        {
+            _questApkRenamerButton = new Button
+            {
+                Name = "questApkRenamerButton",
+                Text = "QUEST APK RENAMER",
+                Dock = DockStyle.Top,
+                Height = settingsButton.Height,
+                Cursor = settingsButton.Cursor,
+                FlatStyle = settingsButton.FlatStyle,
+                BackColor = settingsButton.BackColor,
+                ForeColor = settingsButton.ForeColor,
+                Font = settingsButton.Font,
+                TextAlign = settingsButton.TextAlign,
+                Padding = settingsButton.Padding,
+                UseVisualStyleBackColor = settingsButton.UseVisualStyleBackColor,
+                Visible = QuestRenamerSettings.Current.Enabled
+            };
+            _questApkRenamerButton.FlatAppearance.BorderSize = settingsButton.FlatAppearance.BorderSize;
+            _questApkRenamerButton.FlatAppearance.MouseDownBackColor = settingsButton.FlatAppearance.MouseDownBackColor;
+            _questApkRenamerButton.Click += (sender, args) =>
+            {
+                if (!QuestRenamerSettings.Current.Enabled) return;
+                using (var form = new QuestApkRenamerForm()) form.ShowDialog(this);
+            };
+            leftNavContainer.Controls.Add(_questApkRenamerButton);
+            leftNavContainer.Controls.SetChildIndex(_questApkRenamerButton, 0);
+        }
+
+        public void UpdateQuestRenamerAvailability()
+        {
+            if (_questApkRenamerButton != null)
+                _questApkRenamerButton.Visible = QuestRenamerSettings.Current.Enabled;
+            if (!QuestRenamerSettings.Current.Enabled)
+            {
+                foreach (var form in Application.OpenForms.OfType<QuestApkRenamerForm>().ToArray())
+                    form.Close();
+            }
+        }
+
         private void settingsButton_Click(object sender, EventArgs e)
         {
             SettingsForm settingsForm = new SettingsForm();
@@ -5149,12 +5186,8 @@ namespace AndroidSideloader
                                 {
                                     CurrAPK = apkFile;
                                     CurrPCKG = packagename;
-                                    System.Windows.Forms.Timer t = new System.Windows.Forms.Timer
-                                    {
-                                        Interval = 150000 // 150 seconds to fail
-                                    };
-                                    t.Tick += new EventHandler(timer_Tick4);
-                                    t.Start();
+                                    bool automaticRenamingAtStart = ADB.AutomaticPackageRenamingEnabled;
+                                    System.Windows.Forms.Timer t = CreateInstallTimeoutTimer(apkFile, packagename, automaticRenamingAtStart);
 
                                     changeTitle($"Sideloading APK...");
                                     progressBar.IsIndeterminate = false;
@@ -5192,7 +5225,8 @@ namespace AndroidSideloader
                                             }
                                         }),
                                         packagename,
-                                        Sideloader.gameNameToSimpleName(gameName));
+                                        Sideloader.gameNameToSimpleName(gameName),
+                                        automaticPackageRenamingAtStart: automaticRenamingAtStart);
 
                                     t.Stop();
                                     progressBar.IsIndeterminate = false;
@@ -5483,14 +5517,51 @@ namespace AndroidSideloader
             return totalLocalFolderSize;
         }
 
-        private void timer_Tick4(object sender, EventArgs e)
+        private sealed class InstallTimeoutContext
         {
-            _ = new ProcessOutput("", "");
-            if (!timerticked)
+            public string ApkPath { get; set; }
+            public string PackageId { get; set; }
+            public bool AutomaticRenamingAtStart { get; set; }
+            public bool FallbackRunning { get; set; }
+        }
+
+        private System.Windows.Forms.Timer CreateInstallTimeoutTimer(string apkPath, string packageId, bool automaticRenamingAtStart)
+        {
+            var context = new InstallTimeoutContext
             {
-                timerticked = true;
+                ApkPath = apkPath,
+                PackageId = packageId,
+                AutomaticRenamingAtStart = automaticRenamingAtStart
+            };
+            var timer = new System.Windows.Forms.Timer { Interval = 150000 };
+            timer.Tick += (sender, args) => timer_Tick4(sender, args, context);
+            timer.Start();
+            return timer;
+        }
+
+        private void timer_Tick4(object sender, EventArgs e, InstallTimeoutContext context)
+        {
+            if (sender is System.Windows.Forms.Timer installTimer)
+            {
+                installTimer.Stop();
+                installTimer.Dispose();
+            }
+
+            // Use the mode and APK identity captured for this install. Settings may
+            // change while processing, and other installs may update the legacy globals.
+            if (context.AutomaticRenamingAtStart)
+            {
+                _ = Logger.Log("Skipped the legacy reinstall timeout because automatic package renaming is enabled; the fallback would install the original APK.", LogLevel.WARNING);
+                changeTitle("Automatic APK processing is still active; the original APK fallback was skipped.");
+                return;
+            }
+
+            _ = new ProcessOutput("", "");
+            if (!context.FallbackRunning)
+            {
+                context.FallbackRunning = true;
                 bool isinstalled = false;
-                if (ADB.CheckPackageName(CurrPCKG, "reinstall") && ADB.IsPackageInstalled(CurrPCKG))
+                if (ADB.CheckPackageName(context.PackageId, "reinstall") && ADB.IsPackageInstalled(context.PackageId))
                 {
                     isinstalled = true;
                 }
@@ -5511,19 +5582,19 @@ namespace AndroidSideloader
                     changeTitle("Performing reinstall, please wait...");
                     _ = ADB.RunAdbCommandToString("kill-server");
                     _ = ADB.RunAdbCommandToString("devices");
-                    _ = ADB.RunAdbArgs(new[] { "pull", $"/sdcard/Android/data/{CurrPCKG}", Environment.CurrentDirectory });
-                    _ = Sideloader.UninstallGame(CurrPCKG);
+                    _ = ADB.RunAdbArgs(new[] { "pull", $"/sdcard/Android/data/{context.PackageId}", Environment.CurrentDirectory });
+                    _ = Sideloader.UninstallGame(context.PackageId);
                     changeTitle("Reinstalling game");
-                    _ = ADB.RunAdbArgs(new[] { "install", "-g", CurrAPK });
-                    if (!string.IsNullOrEmpty(CurrPCKG) && Directory.Exists(Path.Combine(Environment.CurrentDirectory, CurrPCKG)))
+                    _ = ADB.RunAdbArgs(new[] { "install", "-g", context.ApkPath });
+                    if (!string.IsNullOrEmpty(context.PackageId) && Directory.Exists(Path.Combine(Environment.CurrentDirectory, context.PackageId)))
                     {
-                        _ = ADB.PushDirectory(Path.Combine(Environment.CurrentDirectory, CurrPCKG), $"/sdcard/Android/data/{CurrPCKG}");
+                        _ = ADB.PushDirectory(Path.Combine(Environment.CurrentDirectory, context.PackageId), $"/sdcard/Android/data/{context.PackageId}");
                     }
 
-                    timerticked = false;
-                    if (!string.IsNullOrEmpty(CurrPCKG) && Directory.Exists(Path.Combine(Environment.CurrentDirectory, CurrPCKG)))
+                    context.FallbackRunning = false;
+                    if (!string.IsNullOrEmpty(context.PackageId) && Directory.Exists(Path.Combine(Environment.CurrentDirectory, context.PackageId)))
                     {
-                        FileSystemUtilities.TryDeleteDirectory(Path.Combine(Environment.CurrentDirectory, CurrPCKG));
+                        FileSystemUtilities.TryDeleteDirectory(Path.Combine(Environment.CurrentDirectory, context.PackageId));
                     }
 
                     changeTitle("");
@@ -5541,7 +5612,7 @@ namespace AndroidSideloader
                     }
                     else
                     {
-                        timerticked = false;
+                        context.FallbackRunning = false;
                         return;
                     }
                 }
@@ -5595,6 +5666,8 @@ namespace AndroidSideloader
                 _ = ADB.RunAdbCommandToString("kill-server");
             }
 
+            Sideloader.CancelActiveInstallScripts();
+            ADB.CancelAutomaticPackageRename();
         }
 
         private async void ADBWirelessToggle_Click(object sender, EventArgs e)

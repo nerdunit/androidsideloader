@@ -578,8 +578,20 @@ namespace AndroidSideloader
             ProcessOutput result;
             try
             {
-                // Typed and quick commands may run as long as they like (e.g. logcat)
-                result = await Task.Run(() => ADB.RunAdbArgs(args, timeoutMs: ADB.NoTimeout));
+                if (ADB.AutomaticPackageRenamingEnabled && args.Count > 0 &&
+                    (string.Equals(args[0], "install", StringComparison.OrdinalIgnoreCase) || string.Equals(args[0], "install-multiple", StringComparison.OrdinalIgnoreCase) || string.Equals(args[0], "install-multi-package", StringComparison.OrdinalIgnoreCase)))
+                {
+                    result = await Task.Run(() => Sideloader.RunAutomaticPackageInstallCommand(new List<string>(args), Environment.CurrentDirectory));
+                }
+                else if (ADB.AutomaticPackageRenamingEnabled && Sideloader.IsIndirectPackageInstallCommand(args))
+                {
+                    result = new ProcessOutput("", "Automatic package renaming cannot safely process APKs installed through shell package-manager commands. The command was blocked; no APK was installed. Use Rookie's supported single-APK install path.\n");
+                }
+                else
+                {
+                    // Typed and quick commands may run as long as they like (e.g. logcat)
+                    result = await Task.Run(() => ADB.RunAdbArgs(args, timeoutMs: ADB.NoTimeout));
+                }
             }
             finally
             {
