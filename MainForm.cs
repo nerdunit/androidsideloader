@@ -30,7 +30,8 @@ namespace AndroidSideloader
 {
     public partial class MainForm : Form
     {
-        public static string repo = "nerdunit/androidsideloader"; // GitHub repo
+        public const string AppVersion = "3.4";
+        public static string repo = "nerdunit/androidsideloader"; // Used for game metadata and codenames
         public static string repo_branch = "master"; // GitHub branch
 #if DEBUG
         public static bool debugMode = true;
@@ -743,14 +744,6 @@ namespace AndroidSideloader
                 });
             }
 
-            // Update check
-            if (!debugMode && settings.CheckForUpdates && !isOffline)
-            {
-                Updater.AppName = "AndroidSideloader";
-                Updater.Repository = repo;
-                await Updater.Update();
-            }
-
             if (!isOffline)
             {
                 _ = Logger.Log("Initializing Servers");
@@ -985,7 +978,7 @@ namespace AndroidSideloader
                 string titleSuffix = string.IsNullOrWhiteSpace(txt) ? "" : " | " + txt;
                 this.Invoke(() =>
                 {
-                    Text = "Rookie Sideloader " + Updater.LocalVersion + titleSuffix;
+                    Text = "Rookie Sideloader " + AppVersion + titleSuffix;
                     rookieStatusLabel.Text = txt;
                 });
 
@@ -998,7 +991,7 @@ namespace AndroidSideloader
                 // Reset to base title without any status message
                 this.Invoke(() =>
                 {
-                    Text = "Rookie Sideloader " + Updater.LocalVersion;
+                    Text = "Rookie Sideloader " + AppVersion;
                     rookieStatusLabel.Text = "";
                 });
             }
@@ -1233,7 +1226,7 @@ namespace AndroidSideloader
                 DeviceConnected = false;
                 this.Invoke(() =>
                 {
-                    Text = "Rookie Sideloader " + Updater.LocalVersion + " | Device Not Authorized";
+                    Text = "Rookie Sideloader " + AppVersion + " | Device Not Authorized";
                     DialogResult dialogResult = FlexibleMessageBox.Show(Program.form, "Please check inside your headset for ADB DEBUGGING prompt/notification, check the box \"Always allow from this computer.\" and hit OK.", "Not Authorized", MessageBoxButtons.RetryCancel);
                     if (dialogResult == DialogResult.Retry)
                     {
@@ -1243,7 +1236,7 @@ namespace AndroidSideloader
             }
             else if (Devices.Count > 0 && Devices[0].Length > 1) // Check if Devices list is not empty and the first device has a valid length
             {
-                this.Invoke(() => { Text = "Rookie Sideloader " + Updater.LocalVersion + " | Device Connected: " + Devices[0].Replace("device", String.Empty).Trim(); });
+                this.Invoke(() => { Text = "Rookie Sideloader " + AppVersion + " | Device Connected: " + Devices[0].Replace("device", String.Empty).Trim(); });
                 DeviceConnected = true;
                 nodeviceonstart = false; // Device connected, clear the flag
             }
@@ -1269,7 +1262,7 @@ namespace AndroidSideloader
                         }
                     }
                     nodeviceonstart = true;
-                    Text = "Rookie Sideloader " + Updater.LocalVersion + " | No Device (Download-Only Mode)";
+                    Text = "Rookie Sideloader " + AppVersion + " | No Device (Download-Only Mode)";
                 });
             }
 
@@ -3822,7 +3815,7 @@ namespace AndroidSideloader
         private void aboutBtn_Click(object sender, EventArgs e)
         {
             string about = $@"
-    VERSION {Updater.LocalVersion}
+    VERSION {AppVersion}
 
     THIS SOFTWARE IS FREE
     HTTPS://GITHUB.COM/{repo.ToUpper()}
