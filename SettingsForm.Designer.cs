@@ -155,14 +155,6 @@
             this.lblDebugSection.Text = "Debug";
             //
             // 
-            this.lblCheckForUpdates.AutoSize = true;
-            this.lblCheckForUpdates.Font = new System.Drawing.Font("Segoe UI", 9F);
-            this.lblCheckForUpdates.ForeColor = System.Drawing.Color.White;
-            this.lblCheckForUpdates.Location = new System.Drawing.Point(70, 49);
-            this.lblCheckForUpdates.Name = "lblCheckForUpdates";
-            this.lblCheckForUpdates.Size = new System.Drawing.Size(168, 15);
-            this.lblCheckForUpdates.TabIndex = 2;
-            this.lblCheckForUpdates.Text = "Check for Application Updates";
             // 
             // lblNoDeviceMode
             // 
@@ -365,15 +357,6 @@
             this.separator4.TabIndex = 34;
             //
             // 
-            this.toggleCheckForUpdates.BackColor = System.Drawing.Color.Transparent;
-            this.toggleCheckForUpdates.Cursor = System.Windows.Forms.Cursors.Hand;
-            this.toggleCheckForUpdates.Location = new System.Drawing.Point(28, 48);
-            this.toggleCheckForUpdates.Name = "toggleCheckForUpdates";
-            this.toggleCheckForUpdates.OffColor = System.Drawing.Color.FromArgb(((int)(((byte)(60)))), ((int)(((byte)(65)))), ((int)(((byte)(75)))));
-            this.toggleCheckForUpdates.OnColor = System.Drawing.Color.FromArgb(((int)(((byte)(93)))), ((int)(((byte)(203)))), ((int)(((byte)(173)))));
-            this.toggleCheckForUpdates.Size = new System.Drawing.Size(36, 18);
-            this.toggleCheckForUpdates.TabIndex = 1;
-            this.toggleCheckForUpdates.ThumbColor = System.Drawing.Color.White;
             // 
             // toggleMessageBoxes
             // 
