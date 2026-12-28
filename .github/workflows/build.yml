@@ -1,0 +1,33 @@
+name: Build Windows executable
+
+on:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Restore NuGet packages
+        run: nuget restore AndroidSideloader.sln
+
+      - name: Build Release
+        run: msbuild AndroidSideloader.csproj /t:Build /p:Configuration=Release /p:Platform=AnyCPU /m
+
+      - name: Upload executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: ASideloader-Fix-Windows
+          path: bin/Release/AndroidSideloader.exe
+          if-no-files-found: error
