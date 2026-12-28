@@ -36,7 +36,6 @@
             this.lblAdvancedSection = new System.Windows.Forms.Label();
             this.lblDirectoriesSection = new System.Windows.Forms.Label();
             this.lblDebugSection = new System.Windows.Forms.Label();
-            this.lblCheckForUpdates = new System.Windows.Forms.Label();
             this.lblNoDeviceMode = new System.Windows.Forms.Label();
             this.lblDeleteAfterInstall = new System.Windows.Forms.Label();
             this.lblSingleThread = new System.Windows.Forms.Label();
@@ -54,7 +53,6 @@
             this.separator2 = new System.Windows.Forms.Panel();
             this.separator3 = new System.Windows.Forms.Panel();
             this.separator4 = new System.Windows.Forms.Panel();
-            this.toggleCheckForUpdates = new AndroidSideloader.ToggleSwitch();
             this.toggleMessageBoxes = new AndroidSideloader.ToggleSwitch();
             this.toggleTrailers = new AndroidSideloader.ToggleSwitch();
             this.toggleNoDeviceMode = new AndroidSideloader.ToggleSwitch();
@@ -155,8 +153,7 @@
             this.lblDebugSection.Size = new System.Drawing.Size(55, 20);
             this.lblDebugSection.TabIndex = 35;
             this.lblDebugSection.Text = "Debug";
-            // 
-            // lblCheckForUpdates
+            //
             // 
             this.lblCheckForUpdates.AutoSize = true;
             this.lblCheckForUpdates.Font = new System.Drawing.Font("Segoe UI", 9F);
@@ -366,8 +363,7 @@
             this.separator4.Name = "separator4";
             this.separator4.Size = new System.Drawing.Size(510, 1);
             this.separator4.TabIndex = 34;
-            // 
-            // toggleCheckForUpdates
+            //
             // 
             this.toggleCheckForUpdates.BackColor = System.Drawing.Color.Transparent;
             this.toggleCheckForUpdates.Cursor = System.Windows.Forms.Cursors.Hand;
@@ -817,8 +813,6 @@
             this.Controls.Add(this.toggleProxy);
             this.Controls.Add(this.lblProxy);
             this.Controls.Add(this.lblGeneralSection);
-            this.Controls.Add(this.toggleCheckForUpdates);
-            this.Controls.Add(this.lblCheckForUpdates);
             this.Controls.Add(this.toggleMessageBoxes);
             this.Controls.Add(this.lblMessageBoxes);
             this.Controls.Add(this.toggleTrailers);
@@ -885,7 +879,6 @@
         private System.Windows.Forms.Label lblDebugSection;
 
         // Toggle Switches
-        private ToggleSwitch toggleCheckForUpdates;
         private ToggleSwitch toggleNoDeviceMode;
         private ToggleSwitch toggleDeleteAfterInstall;
         private ToggleSwitch toggleSingleThread;
@@ -899,7 +892,6 @@
         private ToggleSwitch toggleShowAdultContent;
 
         // Toggle Labels
-        private System.Windows.Forms.Label lblCheckForUpdates;
         private System.Windows.Forms.Label lblNoDeviceMode;
         private System.Windows.Forms.Label lblDeleteAfterInstall;
         private System.Windows.Forms.Label lblSingleThread;
