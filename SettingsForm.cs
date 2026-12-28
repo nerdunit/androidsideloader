@@ -32,7 +32,6 @@ namespace AndroidSideloader
         private void initSettings()
         {
             // Use SetCheckedSilent to avoid triggering events during initialization
-            toggleCheckForUpdates.SetCheckedSilent(_settings.CheckForUpdates);
             toggleMessageBoxes.SetCheckedSilent(_settings.EnableMessageBoxes);
             toggleDeleteAfterInstall.SetCheckedSilent(_settings.DeleteAllAfterInstall);
             toggleUserJson.SetCheckedSilent(_settings.UserJsonOnGameInstall);
@@ -62,8 +61,6 @@ namespace AndroidSideloader
         private void initToolTips()
         {
             ToolTip toolTip = new ToolTip();
-            toolTip.SetToolTip(toggleCheckForUpdates, "Check for available application updates on startup");
-            toolTip.SetToolTip(lblCheckForUpdates, "Check for available application updates on startup");
             toolTip.SetToolTip(toggleMessageBoxes, "Show message boxes after every completed task");
             toolTip.SetToolTip(lblMessageBoxes, "Show message boxes after every completed task");
             toolTip.SetToolTip(toggleDeleteAfterInstall, "Delete game files after downloading and installing");
@@ -83,8 +80,6 @@ namespace AndroidSideloader
             {
                 _settings.BandwidthLimit = bandwidthLimit;
             }
-
-            _settings.CheckForUpdates = toggleCheckForUpdates.Checked;
             _settings.EnableMessageBoxes = toggleMessageBoxes.Checked;
             _settings.DeleteAllAfterInstall = toggleDeleteAfterInstall.Checked;
             _settings.UserJsonOnGameInstall = toggleUserJson.Checked;
