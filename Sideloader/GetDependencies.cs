@@ -30,7 +30,8 @@ namespace AndroidSideloader
                 {
                     currentAccessedWebsite = "github";
                     _ = Logger.Log($"Missing 'Sideloader Launcher.exe'. Attempting to download from {currentAccessedWebsite}");
-                    DownloadFileWithDnsFallback(client, $"https://github.com/{MainForm.repo}/raw/{MainForm.repo_branch}/Sideloader%20Launcher.exe", "Sideloader Launcher.exe");
+                    DownloadFileWithDnsFallback(client, $"https://github.com/{MainForm.repo}/raw/{MainForm.DepsPinnedCommit}/Sideloader%20Launcher.exe", "Sideloader Launcher.exe");
+                    IntegrityVerifier.VerifyOrDelete("Sideloader Launcher.exe", "Sideloader Launcher.exe");
                     _ = Logger.Log($"'Sideloader Launcher.exe' download successful");
                 }
 
@@ -38,7 +39,8 @@ namespace AndroidSideloader
                 {
                     currentAccessedWebsite = "github";
                     _ = Logger.Log($"Missing 'Rookie Offline.cmd'. Attempting to download from {currentAccessedWebsite}");
-                    DownloadFileWithDnsFallback(client, $"https://github.com/{MainForm.repo}/raw/{MainForm.repo_branch}/Rookie%20Offline.cmd", "Rookie Offline.cmd");
+                    DownloadFileWithDnsFallback(client, $"https://github.com/{MainForm.repo}/raw/{MainForm.DepsPinnedCommit}/Rookie%20Offline.cmd", "Rookie Offline.cmd");
+                    IntegrityVerifier.VerifyOrDelete("Rookie Offline.cmd", "Rookie Offline.cmd");
                     _ = Logger.Log($"'Rookie Offline.cmd' download successful");
                 }
 
@@ -46,7 +48,8 @@ namespace AndroidSideloader
                 {
                     currentAccessedWebsite = "github";
                     _ = Logger.Log($"Missing 'CleanupInstall.cmd'. Attempting to download from {currentAccessedWebsite}");
-                    DownloadFileWithDnsFallback(client, $"https://github.com/{MainForm.repo}/raw/{MainForm.repo_branch}/CleanupInstall.cmd", "CleanupInstall.cmd");
+                    DownloadFileWithDnsFallback(client, $"https://github.com/{MainForm.repo}/raw/{MainForm.DepsPinnedCommit}/CleanupInstall.cmd", "CleanupInstall.cmd");
+                    IntegrityVerifier.VerifyOrDelete("CleanupInstall.cmd", "CleanupInstall.cmd");
                     _ = Logger.Log($"'CleanupInstall.cmd' download successful");
                 }
 
@@ -54,9 +57,14 @@ namespace AndroidSideloader
                 {
                     currentAccessedWebsite = "github";
                     _ = Logger.Log($"Missing 'AddDefenderExceptions.ps1'. Attempting to download from {currentAccessedWebsite}");
-                    DownloadFileWithDnsFallback(client, $"https://github.com/{MainForm.repo}/raw/{MainForm.repo_branch}/AddDefenderExceptions.ps1", "AddDefenderExceptions.ps1");
+                    DownloadFileWithDnsFallback(client, $"https://github.com/{MainForm.repo}/raw/{MainForm.DepsPinnedCommit}/AddDefenderExceptions.ps1", "AddDefenderExceptions.ps1");
+                    IntegrityVerifier.VerifyOrDelete("AddDefenderExceptions.ps1", "AddDefenderExceptions.ps1");
                     _ = Logger.Log($"'AddDefenderExceptions.ps1' download successful");
                 }
+            }
+            catch (IntegrityException ex)
+            {
+                _ = FlexibleMessageBox.Show(Program.form, $"Integrity check failed while downloading a dependency:\n{ex.Message}");
             }
             catch (Exception ex)
             {
@@ -77,11 +85,17 @@ namespace AndroidSideloader
 
                     currentAccessedWebsite = "github";
                     _ = Logger.Log($"Missing adb within {platformToolsDir}. Attempting to download from {currentAccessedWebsite}");
-                    DownloadFileWithDnsFallback(client, $"https://github.com/{MainForm.repo}/raw/{MainForm.repo_branch}/dependencies.7z", "dependencies.7z");
+                    DownloadFileWithDnsFallback(client, $"https://github.com/{MainForm.repo}/raw/{MainForm.DepsPinnedCommit}/dependencies.7z", "dependencies.7z");
+                    IntegrityVerifier.VerifyOrDelete("dependencies.7z", "dependencies.7z");
                     Utilities.Zip.ExtractFile(Path.Combine(Environment.CurrentDirectory, "dependencies.7z"), platformToolsDir);
                     File.Delete("dependencies.7z");
                     _ = Logger.Log($"adb download successful");
                 }
+            }
+            catch (IntegrityException ex)
+            {
+                _ = FlexibleMessageBox.Show(Program.form, $"Integrity check failed for ADB download:\n{ex.Message}\n\nRookie will now close.");
+                Application.Exit();
             }
             catch (Exception ex)
             {
@@ -171,7 +185,7 @@ namespace AndroidSideloader
                     // Download to a temp file first so a failed download never leaves
                     // a corrupt archive at the final path
                     DownloadFileWithDnsFallback(
-                        $"https://github.com/{MainForm.repo}/raw/{MainForm.repo_branch}/runtimes.7z",
+                        $"https://github.com/{MainForm.repo}/raw/{MainForm.DepsPinnedCommit}/runtimes.7z",
                         tempArchivePath);
 
                     // Verify the download produced a valid file (runtimes.7z is ~1 MB+)
@@ -181,6 +195,9 @@ namespace AndroidSideloader
                         try { if (File.Exists(tempArchivePath)) File.Delete(tempArchivePath); } catch { }
                         return;
                     }
+
+                    // Verify integrity before trusting this archive at all
+                    IntegrityVerifier.VerifyOrDelete(tempArchivePath, "runtimes.7z");
 
                     // Rename to final path only after successful download
                     File.Move(tempArchivePath, archivePath);
@@ -198,6 +215,10 @@ namespace AndroidSideloader
                     {
                         _ = Logger.Log("Extraction completed but WebView2Loader.dll not found — archive may be corrupt", LogLevel.ERROR);
                     }
+                }
+                catch (IntegrityException ex)
+                {
+                    _ = Logger.Log($"WebView2 runtime failed integrity check and was discarded: {ex.Message}", LogLevel.ERROR);
                 }
                 catch (Exception ex)
                 {
@@ -269,17 +290,33 @@ namespace AndroidSideloader
                     }
 
                     string architecture = Environment.Is64BitOperatingSystem ? "amd64" : "386";
+                    // NOTE: downloads.rclone.org is the official source and isn't something we
+                    // control, so its download isn't hash-pinned here. If you want to lock this
+                    // down further, fetch and record the published hash for each rclone release
+                    // (rclone publishes a SHA256SUMS file per version) and verify against that.
                     string url = $"https://downloads.rclone.org/v{wantedRcloneVersion}/rclone-v{wantedRcloneVersion}-windows-{architecture}.zip";
+                    bool verifyFallbackHash = false;
                     if (useFallback == true)
                     {
                         _ = Logger.Log($"Using git fallback for rclone download");
-                        url = $"https://raw.githubusercontent.com/{MainForm.repo}/{MainForm.repo_branch}/dep/rclone-v{wantedRcloneVersion}-windows-{architecture}.zip";
+                        // KNOWN ISSUE (pre-existing, not introduced by this change): the only
+                        // rclone zip actually present under dep/ at the pinned commit is v1.67.0,
+                        // while wantedRcloneVersion is "1.72.1" above — so this fallback 404s
+                        // whenever it's reached. Left as-is rather than silently swapping in an
+                        // older rclone version; flagging it here for a deliberate fix later.
+                        url = $"https://raw.githubusercontent.com/{MainForm.repo}/{MainForm.DepsPinnedCommit}/dep/rclone-v{wantedRcloneVersion}-windows-{architecture}.zip";
+                        verifyFallbackHash = true;
                     }
                     _ = Logger.Log($"Downloading rclone from {url}");
 
                     _ = Logger.Log("Begin download rclone");
                     DownloadFileWithDnsFallback(client, url, "rclone.zip");
                     _ = Logger.Log("Complete download rclone");
+
+                    if (verifyFallbackHash)
+                    {
+                        IntegrityVerifier.VerifyOrDelete("rclone.zip", $"rclone-fallback-v{wantedRcloneVersion}-windows-{architecture}");
+                    }
 
                     _ = Logger.Log($"Extract {Environment.CurrentDirectory}\\rclone.zip");
                     Utilities.Zip.ExtractFile(Path.Combine(Environment.CurrentDirectory, "rclone.zip"), Environment.CurrentDirectory);

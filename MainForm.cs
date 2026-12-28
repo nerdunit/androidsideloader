@@ -33,6 +33,15 @@ namespace AndroidSideloader
         public const string AppVersion = "3.4";
         public static string repo = "nerdunit/androidsideloader"; // Used for game metadata and codenames
         public static string repo_branch = "master"; // GitHub branch
+
+        // Commit SHA that executable/script dependencies (7-Zip, ADB, the launcher,
+        // helper scripts) are downloaded from and verified against, instead of the
+        // mutable `repo_branch`. Pinning to an exact commit means the bytes that get
+        // downloaded and run can't change without this constant and the matching
+        // hash in Utilities/IntegrityVerifier.cs being updated together and reviewed.
+        // Bump this (and the hashes) when you intentionally want to pick up a newer
+        // upstream release of these files.
+        public static string DepsPinnedCommit = "24884e68b9c6f990768aa36ca2a8abec190d0a0d";
 #if DEBUG
         public static bool debugMode = true;
         public bool DeviceConnected;

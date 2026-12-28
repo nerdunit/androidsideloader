@@ -45,8 +45,17 @@ namespace AndroidSideloader.Utilities
                 try
                 {
                     // Use DNS fallback download method from GetDependencies
-                    GetDependencies.DownloadFileWithDnsFallback($"https://github.com/{MainForm.repo}/raw/{MainForm.repo_branch}/7z{architecture}.exe", "7z.exe");
-                    GetDependencies.DownloadFileWithDnsFallback($"https://github.com/{MainForm.repo}/raw/{MainForm.repo_branch}/7z{architecture}.dll", "7z.dll");
+                    string exeName = $"7z{architecture}.exe";
+                    string dllName = $"7z{architecture}.dll";
+                    GetDependencies.DownloadFileWithDnsFallback($"https://github.com/{MainForm.repo}/raw/{MainForm.DepsPinnedCommit}/7z{architecture}.exe", "7z.exe");
+                    IntegrityVerifier.VerifyOrDelete("7z.exe", exeName);
+                    GetDependencies.DownloadFileWithDnsFallback($"https://github.com/{MainForm.repo}/raw/{MainForm.DepsPinnedCommit}/7z{architecture}.dll", "7z.dll");
+                    IntegrityVerifier.VerifyOrDelete("7z.dll", dllName);
+                }
+                catch (IntegrityException ex)
+                {
+                    _ = FlexibleMessageBox.Show(Program.form, $"Integrity check failed for 7-Zip:\n{ex.Message}\nRookie will now close");
+                    Application.Exit();
                 }
                 catch (Exception ex)
                 {
